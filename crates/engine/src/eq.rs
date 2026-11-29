@@ -54,6 +54,23 @@ impl Equalizer {
         let boost = self.gains_db.iter().copied().fold(0.0f32, f32::max);
         self.preamp_db - boost
     }
+
+    /// The gain in dB that the bands give at each of `freqs` (in Hz), without the preamp and at
+    /// 48 kHz: the curve an equalizer screen draws.
+    pub fn response_db(&self, freqs: &[f64]) -> Vec<f64> {
+        const RATE: f64 = 48_000.0;
+        let gains = filter_gains(RATE, &self.gains_db, BANDS.len());
+        freqs
+            .iter()
+            .map(|&f| {
+                BANDS
+                    .iter()
+                    .zip(gains)
+                    .map(|(c, g)| Coeffs::response_db(RATE, f64::from(*c), g, f))
+                    .sum()
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -331,6 +348,30 @@ mod tests {
         let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
         let half = rate as usize / 2;
         20.0 * (rms(&buf[half..]) / rms(&input[half..])).log10()
+    }
+
+    #[test]
+    fn the_curve_goes_through_every_band() {
+        let at_bands: Vec<f64> = BANDS.iter().map(|f| f64::from(*f)).collect();
+        assert!(Equalizer::default().response_db(&[20.0, 1000.0, 15_000.0]) == [0.0; 3]);
+        let shapes: [[f32; 10]; 3] = [
+            [6.0, 5.0, 4.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [5.0, 3.0, 0.0, -1.0, -2.0, -1.0, 0.0, 2.0, 4.0, 5.0],
+            [
+                12.0, -12.0, 12.0, -12.0, 12.0, -12.0, 12.0, -12.0, 12.0, -12.0,
+            ],
+        ];
+        for gains in shapes {
+            let got = Equalizer::new(0.0, &gains).response_db(&at_bands);
+            for (g, want) in got.iter().zip(gains) {
+                assert!((g - f64::from(want)).abs() < 0.25, "{got:?} for {gains:?}");
+            }
+        }
+        // one band is a peak around its center
+        let mut one = [0.0; 10];
+        one[5] = 6.0;
+        let r = Equalizer::new(0.0, &one).response_db(&[1000.0, 1400.0, 100.0]);
+        assert!((r[0] - 6.0).abs() < 0.05 && (0.5..5.9).contains(&r[1]) && r[2].abs() < 0.5);
     }
 
     #[test]

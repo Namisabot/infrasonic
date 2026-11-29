@@ -1040,6 +1040,13 @@ impl EqualizerSettings {
     }
 }
 
+/// The gain in dB that the bands `gains_db` give at each of `freqs` (in Hz), without the
+/// preamp: the equalizer's curve.
+#[uniffi::export]
+pub fn equalizer_response(gains_db: Vec<f32>, freqs: Vec<f64>) -> Vec<f64> {
+    infrasonic_engine::Equalizer::new(0.0, &gains_db).response_db(&freqs)
+}
+
 /// Center frequencies of the equalizer bands in Hz.
 #[uniffi::export]
 pub fn equalizer_bands() -> Vec<f32> {

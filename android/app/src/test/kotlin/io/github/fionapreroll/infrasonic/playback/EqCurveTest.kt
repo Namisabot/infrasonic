@@ -4,32 +4,9 @@ package io.github.fionapreroll.infrasonic.playback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.abs
 
 class EqCurveTest {
     private fun preset(id: String) = BUILT_IN_PRESETS.first { it.id == id }.levels.gains
-
-    @Test
-    fun flatIsFlat() {
-        val r = EqResponse(List(EQ_BANDS) { 0f })
-        for (f in listOf(20.0, 100.0, 1000.0, 15000.0)) assertEquals(0.0, r.db(f), 1e-9)
-    }
-
-    @Test
-    fun theCurveGoesThroughEveryBand() {
-        for (gains in listOf(preset("bass"), preset("loudness"), preset("electronic"), List(EQ_BANDS) { if (it % 2 == 0) 12f else -12f })) {
-            val r = EqResponse(gains)
-            for (i in 0 until EQ_BANDS) assertEquals("band $i of $gains", gains[i].toDouble(), r.db(EQ_FREQS[i]), 0.25)
-        }
-    }
-
-    @Test
-    fun oneBandIsAPeakAroundItsCenter() {
-        val r = EqResponse(List(EQ_BANDS) { if (it == 5) 6f else 0f })
-        assertEquals(6.0, r.db(1000.0), 0.05)
-        assertTrue(r.db(1400.0) in 0.5..5.9)
-        assertTrue(abs(r.db(100.0)) < 0.5)
-    }
 
     @Test
     fun toneControlsReadAndTurnTheirBands() {

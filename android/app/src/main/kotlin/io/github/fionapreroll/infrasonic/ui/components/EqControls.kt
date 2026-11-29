@@ -58,10 +58,10 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.fionapreroll.infrasonic.core.equalizerResponse
 import io.github.fionapreroll.infrasonic.playback.EQ_BANDS
 import io.github.fionapreroll.infrasonic.playback.EQ_FREQS
 import io.github.fionapreroll.infrasonic.playback.EQ_MAX_DB
-import io.github.fionapreroll.infrasonic.playback.EqResponse
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -70,6 +70,7 @@ import kotlin.math.log2
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /*
  * The controls of the equalizer screen. All of them leave vertical swipes to the page, so it
@@ -78,6 +79,12 @@ import kotlin.math.sin
  */
 
 val EQ_BAND_LABELS = listOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
+
+/**
+ * Where the curve is drawn: from the graph's left edge, half an octave below the first band, up to 20 kHz (above, the
+ * filters fall towards the Nyquist frequency), evenly on the graph's octave scale.
+ */
+private val CURVE_FREQS: List<Double> = (EQ_FREQS[0] / sqrt(2.0)).let { low -> List(161) { low * (20_000.0 / low).pow(it / 160.0) } }
 
 /** A level as text: "+4.5 dB", "0 dB", "−3 dB" (to half a dB). */
 fun dbText(v: Float): String {
@@ -116,7 +123,6 @@ private class Plot(val left: Float, val top: Float, val right: Float, val bottom
     val width get() = right - left
     fun x(band: Int) = left + (band + 0.5f) / EQ_BANDS * width
     fun xOfFreq(f: Double) = left + ((log2(f / EQ_FREQS[0]) + 0.5) / EQ_BANDS).toFloat() * width
-    fun freqOfX(x: Float) = EQ_FREQS[0] * 2.0.pow(((x - left) / width) * EQ_BANDS - 0.5)
     fun y(db: Float) = top + (1f - (db + EQ_MAX_DB) / (2 * EQ_MAX_DB)) * (bottom - top)
     fun db(y: Float) = (1f - (y - top) / (bottom - top)) * 2 * EQ_MAX_DB - EQ_MAX_DB
 }
@@ -142,12 +148,13 @@ fun EqGraph(
     val colors = eqColors(enabled)
     val measurer = rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.labelSmall
-    val response = remember(gains) { EqResponse(gains) }
-    // What the equalizer does at each band of the spectrum.
+    // The equalizer's curve, from the core, and what it does at each band of the spectrum.
+    val curve = remember(gains) { equalizerResponse(gains, CURVE_FREQS) }
     val bands = spectrum?.levels?.size ?: 0
     val preamp = if (enabled) spectrum?.preamp ?: 0f else 0f
-    val eqDb = remember(response, enabled, preamp, bands) {
-        FloatArray(bands) { if (enabled) preamp + response.db(SpectrumScale.freq(it, bands)).toFloat() else 0f }
+    val eqDb = remember(gains, enabled, preamp, bands) {
+        val db = if (enabled && bands > 0) equalizerResponse(gains, List(bands) { SpectrumScale.freq(it, bands) }) else emptyList()
+        FloatArray(bands) { if (enabled) preamp + db[it].toFloat() else 0f }
     }
     val current by rememberUpdatedState(gains)
     val setGain by rememberUpdatedState(onGain)
@@ -234,17 +241,16 @@ fun EqGraph(
 
         // The curve up to 20 kHz (above, the filters fall towards the Nyquist frequency), with a
         // glow towards the 0 dB line.
-        val steps = 160
-        val end = p.xOfFreq(20_000.0).coerceAtMost(p.right)
-        val curve = Path()
-        for (s in 0..steps) {
-            val x = p.left + (end - p.left) * s / steps
-            val y = p.y(response.db(p.freqOfX(x)).toFloat().coerceIn(-EQ_MAX_DB - 2f, EQ_MAX_DB + 2f))
-            if (s == 0) curve.moveTo(x, y) else curve.lineTo(x, y)
+        val end = p.xOfFreq(CURVE_FREQS.last()).coerceAtMost(p.right)
+        val line = Path()
+        for ((s, db) in curve.withIndex()) {
+            val x = p.xOfFreq(CURVE_FREQS[s])
+            val y = p.y(db.toFloat().coerceIn(-EQ_MAX_DB - 2f, EQ_MAX_DB + 2f))
+            if (s == 0) line.moveTo(x, y) else line.lineTo(x, y)
         }
         val zero = p.y(0f)
         val fill = Path().apply {
-            addPath(curve)
+            addPath(line)
             lineTo(end, zero)
             lineTo(p.left, zero)
             close()
@@ -261,8 +267,8 @@ fun EqGraph(
                     endY = p.bottom,
                 ),
             )
-            drawPath(curve, colors.accent.copy(alpha = 0.16f), style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(curve, colors.accent, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(line, colors.accent.copy(alpha = 0.16f), style = Stroke(9.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(line, colors.accent, style = Stroke(2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
 
         // The points.
