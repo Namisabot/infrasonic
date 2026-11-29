@@ -234,6 +234,10 @@ fn library_and_playback() {
         // Server play queue round trip.
         block(a.save_server_queue()).expect("save queue");
         a.command(PlayerCommand::Clear).expect("clear");
+        // Else the old queue could pass for the restored one below, until the clear arrives.
+        rec.wait("cleared queue", Duration::from_secs(10), |_| {
+            a.queue().is_empty()
+        });
         let n = block(a.load_server_queue()).expect("load queue");
         assert_eq!(n as usize, album.songs.len(), "{}", s.name);
 
