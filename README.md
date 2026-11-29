@@ -184,10 +184,10 @@ the player deploys it to GitHub Pages (https://fionapreroll.github.io/infrasonic
 |---|---|
 | `crates/subsonic` | Async Subsonic/OpenSubsonic client (API 1.16.1 and newer, token, password and API key auth). Also builds for WebAssembly. |
 | `crates/engine` | Playback engine: decoding with Symphonia and opus-decoder, rubato resampling, gapless queue, cpal output. Builds for WebAssembly and Android. |
-| `crates/core` | Configuration and profiles, HTTP streaming into the engine, audio cache and pinning, scrobbling, queue sync. |
+| `crates/core` | Configuration and profiles, HTTP streaming into the engine, audio cache and pinning, scrobbling, lyrics, queue sync. The web player uses its lyrics, scrobbling rules and conversions. |
 | `crates/tui` | The `infrasonic` terminal player (ratatui). |
 | `crates/headless` | `infrasonic-headless`, a player without UI, also for `adb shell` on Android. |
-| `crates/visualizer` | Music visualizer: MilkDrop presets rendered with wgpu by [Lactea](https://github.com/FionaPreroll/lactea) from the audio the engine plays, on Android and in the browser (WebGPU). Presets from directories or ZIP archives. |
+| `crates/visualizer` | Music visualizer: MilkDrop presets rendered with wgpu by [Lactea](https://github.com/FionaPreroll/lactea) from the audio the engine plays, on Android and in the browser (WebGPU). Presets from directories or ZIP archives; the preset library (favourites, lists) and the check of the full collection for every player. |
 | `crates/ffi` | Kotlin interface of the core for the Android app (UniFFI): sessions, library, playback, downloads, settings, servers and the visualizer. |
 | `crates/e2e` | End-to-end and soak tests against real servers. |
 | `crates/web` | The web player: page, audio worker and visualizer worker (WebAssembly), assets in `www/`, container image in `docker/`. |
