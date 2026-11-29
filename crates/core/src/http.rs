@@ -315,23 +315,14 @@ async fn download_file(
     mut file: CacheWriter,
     done: Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
 ) {
-    let fetched = fetch(
-        &http,
-        &url,
-        |_| {},
-        |bytes| {
-            file.write(bytes);
-            true
-        },
-        || false,
-    )
-    .await;
+    let fetched = fetch(&http, &url, |_| {}, |bytes| file.write(bytes), || false).await;
     let result = match fetched {
         Ok(Fetched::Complete(len)) => file
             .commit(len)
             .map(|_| ())
             .ok_or_else(|| "could not store the song".to_string()),
-        Ok(Fetched::Stopped) => Err("download cancelled".to_string()),
+        // Only the file stops it: a write failed or the song is too large.
+        Ok(Fetched::Stopped) => Err("could not store the song".to_string()),
         Err(e) => Err(e),
     };
     if let Err(e) = &result {
@@ -368,7 +359,8 @@ async fn download(
                 t.commit(len);
             }
         }
-        Ok(Fetched::Stopped) => tracing::debug!("stream reader gone, stopping download"),
+        // The reader is gone, or the song outgrew the stream (the reader hears why).
+        Ok(Fetched::Stopped) => tracing::debug!("stopping the download"),
         Err(e) => writer.fail(e),
     }
 }

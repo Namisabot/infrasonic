@@ -15,6 +15,14 @@ use symphonia::core::io::MediaSource;
 
 /// How long a read waits for new data before giving up.
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The most of a song kept in memory: a stream that goes on beyond it (a broken transcoder, a
+/// hostile server) fails instead of filling the memory. Far above an album as one FLAC file;
+/// lower where the address space is 32 bits (older phones, WebAssembly).
+pub const MAX_STREAM_BYTES: u64 = if cfg!(target_pointer_width = "64") {
+    2 << 30
+} else {
+    512 << 20
+};
 
 #[derive(Debug, Default)]
 struct State {
@@ -29,11 +37,21 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     cond: Condvar,
+    /// The most bytes the stream takes.
+    limit: u64,
 }
 
 /// Create a connected writer/reader pair. `expected_len` is the `Content-Length`, if known.
+/// The stream takes at most [`MAX_STREAM_BYTES`].
 pub fn stream_pair(expected_len: Option<u64>) -> (StreamWriter, StreamReader) {
-    let shared = Arc::new(Shared::default());
+    pair(expected_len, MAX_STREAM_BYTES)
+}
+
+fn pair(expected_len: Option<u64>, limit: u64) -> (StreamWriter, StreamReader) {
+    let shared = Arc::new(Shared {
+        limit,
+        ..Shared::default()
+    });
     {
         let mut st = shared.state.lock();
         st.total = expected_len;
@@ -62,10 +80,21 @@ pub struct StreamWriter {
 }
 
 impl StreamWriter {
-    /// Append bytes. Returns `false` if the reader is gone and the download can stop.
+    /// Append bytes. Returns `false` if the download can stop: the reader is gone, or the
+    /// stream outgrew its limit (then it fails once the reader gets to that point).
     pub fn push(&self, bytes: &[u8]) -> bool {
         let mut st = self.shared.state.lock();
-        if st.cancelled {
+        if st.cancelled || st.done {
+            return false;
+        }
+        if st.data.len() as u64 + bytes.len() as u64 > self.shared.limit {
+            st.done = true;
+            st.error = Some(format!(
+                "the song is larger than {} MB",
+                self.shared.limit >> 20
+            ));
+            drop(st);
+            self.shared.cond.notify_all();
             return false;
         }
         st.data.extend_from_slice(bytes);
@@ -111,6 +140,10 @@ impl StreamWriter {
         }
         self.finished = true;
         let mut st = self.shared.state.lock();
+        if st.done {
+            // It already failed for its size; that is the reason the reader hears.
+            return;
+        }
         st.done = true;
         if error.is_none() {
             st.total = Some(st.data.len() as u64);
@@ -297,6 +330,19 @@ mod tests {
         r.read_exact(&mut b).expect("data first");
         let err = r.read(&mut b).expect_err("then error");
         assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn too_large_a_stream_fails_after_its_limit() {
+        let (w, mut r) = pair(None, 4);
+        assert!(w.push(b"abc"));
+        assert!(!w.push(b"de"), "beyond the limit the download stops");
+        assert!(!w.push(b"f"));
+        drop(w);
+        let mut b = [0u8; 3];
+        r.read_exact(&mut b).expect("what fit");
+        let err = r.read(&mut b).expect_err("then the reason");
+        assert!(err.to_string().contains("larger than"), "{err}");
     }
 
     #[test]

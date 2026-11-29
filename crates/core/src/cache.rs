@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use infrasonic_engine::source::MAX_STREAM_BYTES;
 use infrasonic_subsonic::Child;
 use parking_lot::Mutex;
 
@@ -302,16 +303,28 @@ pub struct CacheWriter {
 }
 
 impl CacheWriter {
-    /// Append bytes. On a write error the download continues without caching.
-    pub fn write(&mut self, bytes: &[u8]) {
-        if let Some(f) = &mut self.file {
-            if let Err(e) = f.write_all(bytes) {
-                tracing::warn!("cache write failed: {e}");
-                self.file = None;
-            } else {
-                self.written += bytes.len() as u64;
-            }
+    /// Append bytes; false once the file is given up: on a write error, or beyond
+    /// [`MAX_STREAM_BYTES`], so that an endless stream does not fill the disk. A download
+    /// that also plays goes on without caching.
+    pub fn write(&mut self, bytes: &[u8]) -> bool {
+        let Some(f) = &mut self.file else {
+            return false;
+        };
+        if self.written + bytes.len() as u64 > MAX_STREAM_BYTES {
+            tracing::warn!(
+                "cache: {} is larger than a song may be",
+                self.target.display()
+            );
+            self.file = None;
+            return false;
         }
+        if let Err(e) = f.write_all(bytes) {
+            tracing::warn!("cache write failed: {e}");
+            self.file = None;
+            return false;
+        }
+        self.written += bytes.len() as u64;
+        true
     }
 
     /// Move the complete file into place. `expected` is the Content-Length, if known.
