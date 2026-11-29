@@ -10,6 +10,8 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
 
 ### Added
 
+- All players: plain lyrics with LRC time stamps (`[01:23.45]`) follow the song in the terminal
+  and the web player too, as in the Android app.
 - Terminal player: the successor of STMPS, with the STMPS keys and pages for browsing by folder
   or tag, the queue, playlists, search and the log; server profiles with the password from the
   system keyring, a command or the environment; import of an existing STMPS configuration;
@@ -167,6 +169,8 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
 
 ### Fixed
 
+- Web player: a song whose server has empty synchronised lyrics besides other lyrics shows those
+  instead of none.
 - Web player: a preset collection that holds one file twice in place of a missing one is no
   longer taken as complete.
 - All players: a song that does not end, or one larger than 2 GB (512 MB on 32-bit phones), stops

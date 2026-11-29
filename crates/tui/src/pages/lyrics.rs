@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Page 7: lyrics of the playing song. Synchronised lyrics (OpenSubsonic `songLyrics`) follow
-//! the playback position; plain lyrics (`getLyrics`) are shown as they are.
+//! Page 7: lyrics of the playing song (`infrasonic_core::lyrics`). Synchronised lyrics follow
+//! the playback position; plain lyrics are shown as they are.
 
 use std::sync::Arc;
 
 use infrasonic_core::Session;
+use infrasonic_core::lyrics::{self, Lyrics};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -14,34 +15,9 @@ use crate::list::{Filterable, ListView};
 use crate::t;
 use crate::ui::{self, Column};
 
-/// One line; `start` in seconds for synchronised lyrics.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LyricLine {
-    pub start: Option<f64>,
-    pub text: String,
-}
-
-impl Filterable for LyricLine {
+impl Filterable for lyrics::Line {
     fn filter_text(&self) -> String {
         self.text.clone()
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Lyrics {
-    pub synced: bool,
-    pub lines: Vec<LyricLine>,
-}
-
-impl Lyrics {
-    /// Index of the line sung at `pos` seconds.
-    pub fn line_at(&self, pos: f64) -> Option<usize> {
-        if !self.synced {
-            return None;
-        }
-        self.lines
-            .iter()
-            .rposition(|l| l.start.is_some_and(|s| s <= pos))
     }
 }
 
@@ -51,7 +27,7 @@ pub struct LyricsPage {
     pub song: Option<String>,
     pub title: String,
     pub lyrics: Option<Lyrics>,
-    pub list: ListView<LyricLine>,
+    pub list: ListView<lyrics::Line>,
     pub loading: bool,
     /// Keep the current line in view (until the user scrolls).
     pub follow: bool,
@@ -70,55 +46,12 @@ impl Default for LyricsPage {
     }
 }
 
-/// Synchronised lyrics if the server has them, plain ones otherwise. Missing lyrics are not
-/// an error.
+/// The song's lyrics; missing lyrics are not an error.
 async fn fetch(s: Arc<Session>, id: String, artist: String, title: String) -> Lyrics {
-    let c = s.client();
-    if c.supports("songLyrics") {
-        match c.get_lyrics_by_song_id(&id).await {
-            Ok(list) => {
-                let best = list
-                    .iter()
-                    .filter(|l| !l.line.is_empty())
-                    .max_by_key(|l| l.synced);
-                if let Some(l) = best {
-                    let offset = l.offset.unwrap_or(0) as f64 / 1000.0;
-                    return Lyrics {
-                        synced: l.synced,
-                        lines: l
-                            .line
-                            .iter()
-                            .map(|x| LyricLine {
-                                start: x
-                                    .start
-                                    .filter(|_| l.synced)
-                                    .map(|ms| (ms as f64 / 1000.0 - offset).max(0.0)),
-                                text: x.value.clone(),
-                            })
-                            .collect(),
-                    };
-                }
-            }
-            Err(e) => tracing::debug!("getLyricsBySongId: {e}"),
-        }
-    }
-    if artist.is_empty() && title.is_empty() {
-        return Lyrics::default();
-    }
-    match c.get_lyrics(&artist, &title).await {
-        Ok(l) => Lyrics {
-            synced: false,
-            lines: l
-                .value
-                .lines()
-                .map(|t| LyricLine {
-                    start: None,
-                    text: t.trim_end().to_string(),
-                })
-                .collect(),
-        },
+    match lyrics::fetch(s.client(), &id, &artist, &title).await {
+        Ok(l) => l.unwrap_or_default(),
         Err(e) => {
-            tracing::debug!("getLyrics: {e}");
+            tracing::debug!("lyrics: {e}");
             Lyrics::default()
         }
     }
@@ -178,7 +111,7 @@ impl App {
         let Some(l) = &self.lyrics.lyrics else {
             return;
         };
-        if let Some(i) = l.line_at(self.snap.position)
+        if let Some(i) = l.line_at(ms(self.snap.position))
             && !self.lyrics.list.has_filter_applied()
         {
             self.lyrics.list.set_cursor(i);
@@ -192,7 +125,7 @@ impl App {
         if self.lyrics.song.as_deref() != Some(current.track.id.as_str()) {
             return None;
         }
-        l.line_at(self.snap.position)
+        l.line_at(ms(self.snap.position))
             .and_then(|i| l.lines.get(i))
             .map(|l| l.text.as_str())
             .filter(|t| !t.trim().is_empty())
@@ -236,27 +169,7 @@ pub fn draw(app: &mut App, f: &mut Frame, area: Rect) {
     );
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn current_line() {
-        let l = Lyrics {
-            synced: true,
-            lines: [(0.5, "a"), (2.0, "b"), (4.0, "c")]
-                .into_iter()
-                .map(|(s, t)| LyricLine {
-                    start: Some(s),
-                    text: t.into(),
-                })
-                .collect(),
-        };
-        assert_eq!(l.line_at(0.0), None);
-        assert_eq!(l.line_at(1.0), Some(0));
-        assert_eq!(l.line_at(2.0), Some(1));
-        assert_eq!(l.line_at(99.0), Some(2));
-        let plain = Lyrics { synced: false, ..l };
-        assert_eq!(plain.line_at(3.0), None);
-    }
+/// Milliseconds of `secs` seconds into the song.
+fn ms(secs: f64) -> i64 {
+    (secs * 1000.0) as i64
 }

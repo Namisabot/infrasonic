@@ -16,11 +16,15 @@ keyring = ["dep:keyring"]
 [dependencies]
 infrasonic-subsonic.workspace = true
 infrasonic-engine.workspace = true
+tracing.workspace = true
+
+# Configuration, the song cache and the session; the web player takes only the lyrics, the
+# scrobbling rules and the conversions.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
 tokio.workspace = true
 reqwest.workspace = true
 futures.workspace = true

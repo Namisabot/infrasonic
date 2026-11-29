@@ -974,42 +974,11 @@ impl Infrasonic {
     }
 
     /// Lyrics of a song: synchronised from OpenSubsonic servers where available, otherwise
-    /// plain text looked up by artist and title.
+    /// plain text looked up by artist and title (`infrasonic_core::lyrics`).
     pub async fn lyrics(&self, song: Song) -> Result<Option<Lyrics>> {
         self.with_client(|c| async move {
-            if c.supports("songLyrics") {
-                let list = c.get_lyrics_by_song_id(&song.id).await?;
-                let best = list
-                    .iter()
-                    .find(|l| l.synced && !l.line.is_empty())
-                    .or_else(|| list.iter().find(|l| !l.line.is_empty()));
-                if let Some(l) = best {
-                    return Ok(Some(Lyrics::from(l)));
-                }
-            }
-            if song.artist.is_empty() || song.title.is_empty() {
-                return Ok(None);
-            }
-            let l = c.get_lyrics(&song.artist, &song.title).await?;
-            let text = l.value.trim();
-            if let Some(lines) = crate::lrc::parse(text) {
-                return Ok(Some(Lyrics {
-                    synced: true,
-                    lang: None,
-                    lines,
-                }));
-            }
-            Ok((!text.is_empty()).then(|| Lyrics {
-                synced: false,
-                lang: None,
-                lines: text
-                    .lines()
-                    .map(|t| LyricsLine {
-                        start_ms: None,
-                        text: t.trim_end().to_string(),
-                    })
-                    .collect(),
-            }))
+            let l = infrasonic_core::lyrics::fetch(&c, &song.id, &song.artist, &song.title).await?;
+            Ok(l.map(Lyrics::from))
         })
         .await
     }

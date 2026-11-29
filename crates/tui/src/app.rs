@@ -128,7 +128,7 @@ pub enum Msg {
     Library(crate::pages::library::LibraryMsg),
     Lyrics {
         id: String,
-        result: Result<crate::pages::lyrics::Lyrics, String>,
+        result: Result<infrasonic_core::lyrics::Lyrics, String>,
     },
     Info(String),
     Error(String),

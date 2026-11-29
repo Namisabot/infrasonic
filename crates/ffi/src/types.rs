@@ -534,22 +534,17 @@ pub struct Lyrics {
     pub lines: Vec<LyricsLine>,
 }
 
-impl From<&ss::StructuredLyrics> for Lyrics {
-    /// The server's lyrics with its offset applied: a positive one shows them sooner.
-    fn from(l: &ss::StructuredLyrics) -> Self {
-        let offset = l.offset.unwrap_or(0);
+impl From<infrasonic_core::lyrics::Lyrics> for Lyrics {
+    fn from(l: infrasonic_core::lyrics::Lyrics) -> Self {
         Self {
             synced: l.synced,
-            lang: Some(l.lang.clone()).filter(|s| !s.is_empty() && s != "xxx"),
+            lang: l.lang,
             lines: l
-                .line
-                .iter()
+                .lines
+                .into_iter()
                 .map(|x| LyricsLine {
-                    start_ms: x
-                        .start
-                        .filter(|_| l.synced)
-                        .map(|s| s.saturating_sub(offset).max(0)),
-                    text: x.value.clone(),
+                    start_ms: x.start_ms,
+                    text: x.text,
                 })
                 .collect(),
         }
@@ -1243,36 +1238,5 @@ impl From<VisualizerOrder> for infrasonic_visualizer::Order {
             skipped: o.skipped,
             scenes_in_all: o.scenes_in_all,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_positive_lyrics_offset_shows_them_sooner() {
-        let line = |start, value: &str| ss::LyricsLine {
-            start: Some(start),
-            value: value.into(),
-        };
-        let l = ss::StructuredLyrics {
-            lang: "eng".into(),
-            synced: true,
-            line: vec![line(200, "first"), line(3000, "second")],
-            offset: Some(500),
-            ..Default::default()
-        };
-        let got = Lyrics::from(&l);
-        let starts: Vec<_> = got.lines.iter().map(|x| x.start_ms).collect();
-        assert_eq!(starts, [Some(0), Some(2500)]);
-        assert_eq!(got.lang.as_deref(), Some("eng"));
-        let late = Lyrics::from(&ss::StructuredLyrics {
-            offset: Some(i64::MIN),
-            ..l.clone()
-        });
-        assert_eq!(late.lines[0].start_ms, Some(i64::MAX), "no overflow");
-        let plain = Lyrics::from(&ss::StructuredLyrics { synced: false, ..l });
-        assert!(plain.lines.iter().all(|x| x.start_ms.is_none()));
     }
 }

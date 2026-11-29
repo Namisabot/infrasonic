@@ -1,23 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Application logic shared by the infrasonic frontends: configuration and server profiles,
-//! streaming from Subsonic into the engine, scrobbling and play queue synchronisation.
+//! streaming from Subsonic into the engine, scrobbling, lyrics and play queue synchronisation.
+//! For the web player (WebAssembly) only the lyrics, the scrobbling rules and the conversions
+//! between songs and tracks; it streams and keeps its settings in the browser.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod cache;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod config;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod http;
+pub mod lyrics;
 pub mod scrobble;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod session;
 
 pub use infrasonic_engine as engine;
 pub use infrasonic_subsonic as subsonic;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub use config::{Config, ConfigError, Paths, Profile};
+#[cfg(not(target_arch = "wasm32"))]
 pub use session::{Session, SessionEvent};
 
 use infrasonic_engine::Track;
 use infrasonic_subsonic::Child;
 
 /// Errors from core operations.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {
     #[error(transparent)]

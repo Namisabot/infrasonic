@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The pages behind the routes.
 
+use infrasonic_core::lyrics::{self, Lyrics};
 use infrasonic_engine::{Command, PlayState};
-use infrasonic_subsonic::{
-    Album, AlbumListType, Child, PlaylistUpdate, SearchOptions, StarTarget, StructuredLyrics,
-};
+use infrasonic_subsonic::{Album, AlbumListType, Child, PlaylistUpdate, SearchOptions, StarTarget};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -1139,7 +1138,7 @@ fn settings() -> impl IntoView {
 fn lyrics() -> impl IntoView {
     let app = app();
     let p = app.player;
-    let lines = RwSignal::new(None::<StructuredLyrics>);
+    let lines = RwSignal::new(None::<Lyrics>);
     let song = move || {
         p.snapshot
             .with(|s| s.current.as_ref().map(|c| c.track.clone()))
@@ -1155,29 +1154,8 @@ fn lyrics() -> impl IntoView {
             && !tr.id.starts_with("radio:")
         {
             wasm_bindgen_futures::spawn_local(async move {
-                let mut found = None;
-                if c.supports("songLyrics")
-                    && let Ok(list) = c.get_lyrics_by_song_id(&tr.id).await
-                {
-                    found = list.iter().find(|l| l.synced).or(list.first()).cloned();
-                }
-                if found.is_none()
-                    && let Ok(l) = c.get_lyrics(&tr.artist, &tr.title).await
-                    && !l.value.trim().is_empty()
-                {
-                    found = Some(StructuredLyrics {
-                        line: l
-                            .value
-                            .lines()
-                            .map(|v| infrasonic_subsonic::LyricsLine {
-                                start: None,
-                                value: v.to_string(),
-                            })
-                            .collect(),
-                        ..StructuredLyrics::default()
-                    });
-                }
-                let _ = lines.try_set(Some(found.unwrap_or_default()));
+                let found = lyrics::fetch(&c, &tr.id, &tr.artist, &tr.title).await;
+                let _ = lines.try_set(Some(found.ok().flatten().unwrap_or_default()));
             });
         }
         id
@@ -1185,16 +1163,7 @@ fn lyrics() -> impl IntoView {
     // Index of the line being sung.
     let current = Memo::new(move |_| {
         let ms = (p.snapshot.with(|s| s.position) * 1000.0) as i64;
-        lines.with(|l| {
-            let l = l.as_ref()?;
-            if !l.synced {
-                return None;
-            }
-            let ms = ms + l.offset.unwrap_or(0);
-            l.line
-                .iter()
-                .rposition(|x| x.start.is_some_and(|s| s <= ms))
-        })
+        lines.with(|l| l.as_ref()?.line_at(ms))
     });
     Effect::new(move |_| {
         if current.get().is_some()
@@ -1217,13 +1186,13 @@ fn lyrics() -> impl IntoView {
             }
             match lines.get() {
                 None => loading(),
-                Some(l) if l.line.is_empty() => view! { <p class="muted">{t("lyrics.none")}</p> }.into_any(),
+                Some(l) if l.lines.is_empty() => view! { <p class="muted">{t("lyrics.none")}</p> }.into_any(),
                 Some(l) => {
                     let synced = l.synced;
                     view! {
                         <div class="lyrics" class:synced=synced>
-                            {l.line.into_iter().enumerate().map(|(i, x)| {
-                                let start = x.start;
+                            {l.lines.into_iter().enumerate().map(|(i, x)| {
+                                let start = x.start_ms;
                                 view! {
                                     <p
                                         class:current=move || current.get() == Some(i)
@@ -1236,7 +1205,7 @@ fn lyrics() -> impl IntoView {
                                             }
                                         }
                                     >
-                                        {if x.value.is_empty() { "\u{a0}".to_string() } else { x.value }}
+                                        {if x.text.is_empty() { "\u{a0}".to_string() } else { x.text }}
                                     </p>
                                 }
                             }).collect_view()}

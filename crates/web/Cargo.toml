@@ -25,6 +25,7 @@ name = "infrasonic-visualizer-worker"
 path = "src/bin/visualizer.rs"
 
 [dependencies]
+infrasonic-core.workspace = true
 infrasonic-engine = { workspace = true, features = ["serde"] }
 infrasonic-visualizer.workspace = true
 # The full preset collection's checksum while it downloads (src/archives.rs).
