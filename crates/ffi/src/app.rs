@@ -980,19 +980,7 @@ impl Infrasonic {
                     .find(|l| l.synced && !l.line.is_empty())
                     .or_else(|| list.iter().find(|l| !l.line.is_empty()));
                 if let Some(l) = best {
-                    let offset = l.offset.unwrap_or(0);
-                    return Ok(Some(Lyrics {
-                        synced: l.synced,
-                        lang: Some(l.lang.clone()).filter(|s| !s.is_empty() && s != "xxx"),
-                        lines: l
-                            .line
-                            .iter()
-                            .map(|x| LyricsLine {
-                                start_ms: x.start.filter(|_| l.synced).map(|s| s + offset),
-                                text: x.value.clone(),
-                            })
-                            .collect(),
-                    }));
+                    return Ok(Some(Lyrics::from(l)));
                 }
             }
             if song.artist.is_empty() || song.title.is_empty() {

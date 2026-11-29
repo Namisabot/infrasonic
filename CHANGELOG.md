@@ -175,6 +175,9 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
   downloaded in two qualities at once no longer ends up damaged in the cache.
 - Android: after switching to another server, the position in a long song of the old one stays
   with that server instead of going to the new one.
+- Android: synchronised lyrics with an offset from the server now appear sooner for a positive
+  offset, as the OpenSubsonic API says and the other players do, instead of later; absurd time
+  stamps in lyrics no longer turn into nonsense times.
 - Android: tapping the open tab again goes back to its first page, and there to the top of its
   list; the tab stays marked on the pages opened from it. Right after the first setup, Back no
   longer goes through every tab opened before.

@@ -81,3 +81,10 @@ path = "fuzz_targets/archive.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "lrc"
+path = "fuzz_targets/lrc.rs"
+test = false
+doc = false
+bench = false

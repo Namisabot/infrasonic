@@ -34,7 +34,7 @@ pub(crate) fn parse(text: &str) -> Option<Vec<LyricsLine>> {
         lines
             .into_iter()
             .map(|(t, text)| LyricsLine {
-                start_ms: Some((t - offset).max(0)),
+                start_ms: Some(t.saturating_sub(offset).max(0)),
                 text,
             })
             .collect(),
@@ -59,7 +59,11 @@ fn time(s: &str) -> Option<i64> {
         2 => frac.parse::<i64>().ok()? * 10,
         _ => frac[..3].parse::<i64>().ok()?,
     };
-    Some((min * 60 + whole) * 1000 + frac_ms)
+    // Minutes from the server can be any number: no overflow, the tag is not a time then.
+    min.checked_mul(60)?
+        .checked_add(whole)?
+        .checked_mul(1000)?
+        .checked_add(frac_ms)
 }
 
 #[cfg(test)]
@@ -84,6 +88,17 @@ mod tests {
                 (62_000, "Colon"),
             ]
         );
+    }
+
+    #[test]
+    fn huge_times_and_offsets_do_not_overflow() {
+        assert!(parse("[99999999999999999:00]x").is_none());
+        let l = parse("[offset:-9223372036854775808]\n[00:01]x\n[153722867280912930:00]y")
+            .expect("lrc");
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].start_ms, Some(i64::MAX));
+        let early = parse("[offset:9223372036854775807]\n[00:01]x").expect("lrc");
+        assert_eq!(early[0].start_ms, Some(0));
     }
 
     #[test]
