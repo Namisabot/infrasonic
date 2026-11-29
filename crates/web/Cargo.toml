@@ -26,8 +26,8 @@ path = "src/bin/visualizer.rs"
 
 [dependencies]
 infrasonic-engine = { workspace = true, features = ["serde"] }
-infrasonic-visualizer = { workspace = true, features = ["serde"] }
-# The full preset collection's checksums (src/bundle.rs).
+infrasonic-visualizer.workspace = true
+# The full preset collection's checksum while it downloads (src/archives.rs).
 sha2 = "0.10"
 infrasonic-subsonic.workspace = true
 serde.workspace = true

@@ -1,26 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The full preset collection as the player's own site offers it (`scripts/web.sh` puts the
-//! release's archive and its index next to the player), and the checks an archive passes before
-//! the visualizer reads it from the browser's storage: the collection's size and SHA-256 from
-//! the index, and every file in it against the collection's own `manifest.json`, as the Android
-//! app checks them. An archive the user picks without a manifest only has to hold presets.
+//! The full preset collection of the Lactea fork's releases, as its index `lactea-presets.json`
+//! names it, and the checks an archive passes before a player keeps it: the size and SHA-256 the
+//! index gives (checked while it downloads), and every file in it against the collection's own
+//! `manifest.json`. An archive the user picks without a manifest only has to hold presets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use infrasonic_visualizer::{Archive, Collections};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::protocol::{Failure, Problem};
+use crate::{Archive, Collections};
 
-/// Where the site keeps the collection's index.
-pub const INDEX: &str = "visualizer/lactea-presets.json";
 /// The largest archive kept, and the most its files may unpack to.
 pub const MAX_ARCHIVE: u64 = 128 << 20;
 const MAX_EXPANDED: u64 = 512 << 20;
 /// The largest manifest read.
 const MAX_MANIFEST: u64 = 16 << 20;
+
+/// Why a collection could not be kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Problem {
+    /// The site did not deliver it.
+    Unreachable,
+    /// It cannot be read, or is not what its index or manifest says.
+    Damaged,
+    /// It is larger than a collection may be.
+    TooLarge,
+    /// It holds no presets.
+    NoPresets,
+    /// The storage refused it.
+    Storage,
+}
+
+/// A [`Problem`] with what went wrong in detail.
+pub type Failure = (Problem, String);
 
 /// The collection's index, `lactea-presets.json`, as the Lactea fork's release has it.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -55,11 +69,6 @@ impl BundleIndex {
             && (1..=MAX_ARCHIVE).contains(&i.bytes)
             && i.archive == format!("lactea-presets-{}.zip", i.version))
         .then_some(i)
-    }
-
-    /// The archive's address on the site.
-    pub fn url(&self) -> String {
-        format!("visualizer/{}", self.archive)
     }
 
     /// Its size in megabytes, with one decimal.
@@ -127,11 +136,11 @@ pub fn check(archive: &Arc<Archive>, version: Option<u32>) -> Result<usize, Fail
             return Err(damaged(format!("invalid manifest entry {}", l.path)));
         }
     }
-    if expected.len() > infrasonic_visualizer::archive::MAX_ENTRIES {
+    if expected.len() > crate::archive::MAX_ENTRIES {
         return Err((Problem::TooLarge, "too many files".into()));
     }
     let mut total = 0u64;
-    let mut seen = 0;
+    let mut seen = HashSet::new();
     for (i, name) in names.iter().enumerate() {
         if name.ends_with('/') || *name == "manifest.json" {
             continue;
@@ -139,6 +148,9 @@ pub fn check(archive: &Arc<Archive>, version: Option<u32>) -> Result<usize, Fail
         let l = expected
             .get(name)
             .ok_or_else(|| damaged(format!("unexpected file {name}")))?;
+        if !seen.insert(*name) {
+            return Err(damaged(format!("{name} is in it twice")));
+        }
         total += l.bytes;
         if total > MAX_EXPANDED {
             return Err((Problem::TooLarge, "collection larger than allowed".into()));
@@ -149,16 +161,15 @@ pub fn check(archive: &Arc<Archive>, version: Option<u32>) -> Result<usize, Fail
         if bytes.len() as u64 != l.bytes || hex(h) != l.sha256 {
             return Err(damaged(format!("{name} does not match the manifest")));
         }
-        seen += 1;
     }
-    if seen != expected.len() {
+    if seen.len() != expected.len() {
         return Err(damaged("files missing from the collection".into()));
     }
     presets(archive)
 }
 
 fn presets(archive: &Arc<Archive>) -> Result<usize, Failure> {
-    match Collections::archives(vec![Arc::clone(archive)]).len() {
+    match Collections::new(&[], vec![Arc::clone(archive)]).len() {
         0 => Err((Problem::NoPresets, "no presets in the archive".into())),
         n => Ok(n),
     }
@@ -203,9 +214,7 @@ mod tests {
     }
 
     fn open(files: &[(&str, &[u8])]) -> Arc<Archive> {
-        Arc::new(
-            Archive::open(Box::new(infrasonic_visualizer::archive::write(files))).expect("archive"),
-        )
+        Arc::new(Archive::open(Box::new(crate::archive::write(files))).expect("archive"))
     }
 
     #[test]
@@ -215,8 +224,8 @@ mod tests {
             "url":"https://github.com/FionaPreroll/lactea/releases/download/presets-v1/lactea-presets-1.zip","version":1}"#;
         let i = BundleIndex::parse(ok).expect("index");
         assert_eq!(
-            (i.url(), i.megabytes()),
-            ("visualizer/lactea-presets-1.zip".into(), "30.0".into())
+            (i.archive.as_str(), i.megabytes()),
+            ("lactea-presets-1.zip", "30.0".into())
         );
         for bad in [
             ok.replace("\"schema\":1", "\"schema\":2"),
@@ -260,6 +269,10 @@ mod tests {
             .cloned()
             .collect();
         assert!(check(&open(&missing), None).is_err());
+        // a file twice in place of a missing one
+        let mut twice = missing.clone();
+        twice.push(("NOTICE.md", b"notes"));
+        assert_eq!(kind(&twice, Some(3)), Err(Problem::Damaged));
         let evil = manifest(&[("presets/../../x.milk", b"x")], 3);
         assert!(check(&open(&[("manifest.json", evil.as_bytes())]), None).is_err());
     }

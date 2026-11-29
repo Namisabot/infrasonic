@@ -9,13 +9,11 @@ repository.workspace = true
 authors.workspace = true
 publish = false
 
-[features]
-## Serialize settings and orders (for the web player's worker protocol and its stored settings).
-serde = ["dep:serde"]
-
 [dependencies]
 infrasonic-engine = { workspace = true }
-serde = { workspace = true, optional = true }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
 # The Lactea fork with the limits and budgets infrasonic relies on (docs/security.md there); pinned by commit.
 lactea = { git = "https://github.com/FionaPreroll/lactea", rev = "263d0a52036164e6b135c99f4700bb41a3df1e21" }
 lactea-host = { git = "https://github.com/FionaPreroll/lactea", rev = "263d0a52036164e6b135c99f4700bb41a3df1e21" }

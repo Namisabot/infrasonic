@@ -4,6 +4,9 @@
 
 use std::collections::BTreeSet;
 
+use infrasonic_visualizer::library::{
+    ALL, BUILTIN, CATEGORY, FAVORITES, LIST, PresetLibrary, preset_category, top_category,
+};
 use infrasonic_visualizer::{Afterglow, OSCILLOSCOPE, ScopeView, WATERFALL};
 use leptos::prelude::*;
 
@@ -12,9 +15,6 @@ use super::lists::AddToList;
 use super::preset_label;
 use super::settings::{choice, schemes, toggle};
 use crate::i18n::t;
-use crate::presets::{
-    ALL, BUILTIN, CATEGORY, FAVORITES, LIST, PresetLibrary, preset_category, top_category,
-};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{Route, app};
 

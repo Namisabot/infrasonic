@@ -52,17 +52,12 @@ const MAX_DEPTH: usize = 4;
 pub(crate) const MAX_PRESET_BYTES: u64 = 1 << 20;
 
 impl Collections {
-    /// Find the presets of the directories `roots` now; directories that do not exist are skipped.
-    pub fn scan(roots: &[PathBuf]) -> Self {
-        Self::of_roots(roots.iter().cloned().map(Root::Dir).collect())
-    }
-
-    /// The presets of these archives (see [`Archive::open`]).
-    pub fn archives(archives: Vec<Arc<Archive>>) -> Self {
-        Self::of_roots(archives.into_iter().map(Root::Archive).collect())
-    }
-
-    fn of_roots(roots: Vec<Root>) -> Self {
+    /// The presets of the directories `dirs` and then of the archives `archives` (see
+    /// [`Archive::open`]), found now; directories that do not exist are skipped.
+    pub fn new(dirs: &[PathBuf], archives: Vec<Arc<Archive>>) -> Self {
+        let roots: Vec<Root> = (dirs.iter().cloned().map(Root::Dir))
+            .chain(archives.into_iter().map(Root::Archive))
+            .collect();
         let mut presets = Vec::new();
         for (i, root) in roots.iter().enumerate().rev() {
             match root {
@@ -292,7 +287,10 @@ mod tests {
             &b.path().join("presets/huge.milk"),
             MAX_PRESET_BYTES as usize + 1,
         );
-        let c = Collections::scan(&[a.path().into(), b.path().into(), "/nonexistent".into()]);
+        let c = Collections::new(
+            &[a.path().into(), b.path().into(), "/nonexistent".into()],
+            Vec::new(),
+        );
         let ids: Vec<&str> = c.ids().collect();
         assert_eq!(ids, ["Dancer/three.milk", "Fractal/two.MILK", "one.milk"]);
         // the later collection wins
@@ -319,7 +317,7 @@ mod tests {
             ("../evil.milk", b"no"),
         ])))
         .expect("own");
-        let c = Collections::archives(vec![Arc::new(bundle), Arc::new(own)]);
+        let c = Collections::new(&[], vec![Arc::new(bundle), Arc::new(own)]);
         let ids: Vec<&str> = c.ids().collect();
         assert_eq!(ids, ["Dancer/one.milk", "Dancer/two.milk", "loose.milk"]);
         assert_eq!(c.read("Dancer/two.milk").expect("read"), b"mine");

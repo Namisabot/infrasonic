@@ -781,6 +781,39 @@ impl Scenes {
     }
 }
 
+/// Two colours of a cover for [`Scheme::Cover`] from its RGBA `pixels`: a dark one from the darker half and a bright
+/// one from the most colourful quarter of the lighter half, each brought to a fixed brightness so
+/// that the scheme runs from dark to bright on any cover.
+pub fn cover_colours(pixels: &[u8]) -> ([u8; 3], [u8; 3]) {
+    let mut px: Vec<[u8; 3]> = pixels.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
+    let lum = |c: &[u8; 3]| 30 * u32::from(c[0]) + 59 * u32::from(c[1]) + 11 * u32::from(c[2]);
+    let chroma = |c: &[u8; 3]| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0);
+    px.sort_by_key(lum);
+    let half = px.len() / 2;
+    let mut light = px[half..].to_vec();
+    light.sort_by_key(|c| std::cmp::Reverse(chroma(c)));
+    (
+        mean(&px[..half.max(1).min(px.len())], 90),
+        mean(&light[..(light.len() / 4).max(1).min(light.len())], 255),
+    )
+}
+
+/// The mean colour of `pixels`, scaled so that its strongest channel is `top`; gray if there are
+/// none or all are black.
+fn mean(pixels: &[[u8; 3]], top: u8) -> [u8; 3] {
+    let mut sums = [0u64; 3];
+    for c in pixels {
+        for (s, v) in sums.iter_mut().zip(c) {
+            *s += u64::from(*v);
+        }
+    }
+    let strongest = sums.iter().copied().max().unwrap_or(0);
+    if strongest == 0 {
+        return [top; 3];
+    }
+    sums.map(|s| (s as f64 / strongest as f64 * f64::from(top)).round() as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -978,5 +1011,26 @@ mod tests {
         }
         let gray = colours(Scheme::Gray);
         assert_eq!(&gray[128 * 4..128 * 4 + 4], &[128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn cover_colours_come_from_its_shadows_and_its_brightest_colours() {
+        // half black-blue, half bright red and some white
+        let mut px = Vec::new();
+        for _ in 0..50 {
+            px.extend([0, 0, 40, 255]);
+        }
+        for i in 0..50 {
+            px.extend(if i < 20 {
+                [250, 10, 10, 255]
+            } else {
+                [240, 240, 240, 255]
+            });
+        }
+        let (dark, bright) = cover_colours(&px);
+        assert_eq!(dark, [0, 0, 90]);
+        assert_eq!(bright, [255, 10, 10]);
+        assert_eq!(cover_colours(&[]), ([90; 3], [255; 3]));
+        assert_eq!(cover_colours(&[0, 0, 0, 255]), ([90; 3], [255; 3]));
     }
 }

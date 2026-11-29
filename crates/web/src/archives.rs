@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use infrasonic_visualizer::bundle::{Failure, MAX_ARCHIVE, Problem, check, hex};
 use infrasonic_visualizer::{Archive, ReadAt};
 use js_sys::Uint8Array;
 use sha2::{Digest, Sha256};
@@ -19,12 +20,12 @@ use web_sys::{
     FileSystemFileHandle, FileSystemSyncAccessHandle, Response,
 };
 
-use crate::bundle::{MAX_ARCHIVE, check, hex};
 use crate::js::{err as js_err, read_body};
-use crate::presets::STORE_DIR;
-use crate::protocol::{Failure, Problem, Source, Storing};
+use crate::protocol::{Source, Storing};
 use crate::store::bundle_file;
 
+/// The directory of the browser's storage (origin private file system) that holds the archives.
+const STORE_DIR: &str = "visualizer";
 /// The largest archive fetched into memory (the starter presets have 70 kB).
 const MAX_FETCHED: usize = 8 << 20;
 /// How much is copied at a time, and how often a download reports.

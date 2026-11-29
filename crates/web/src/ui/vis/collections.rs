@@ -3,15 +3,19 @@
 //! collection the site offers (kept in the browser's storage only if the user asks), and ZIP
 //! archives of the user's own.
 
+use infrasonic_visualizer::bundle::{BundleIndex, Problem};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
-use crate::bundle::{BundleIndex, INDEX};
 use crate::i18n::{t, tf};
-use crate::protocol::{Problem, Storing};
+use crate::protocol::Storing;
 use crate::ui::app;
 use crate::ui::icons::{Icon, icon};
+
+/// Where the site keeps the collection's index (`scripts/web.sh` puts the release's archive and
+/// its index next to the player).
+const INDEX: &str = "visualizer/lactea-presets.json";
 
 /// The collection's index on the site, if it offers one.
 async fn offered() -> Option<BundleIndex> {

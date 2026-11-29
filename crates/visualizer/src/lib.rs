@@ -19,6 +19,8 @@
 
 pub mod archive;
 mod builtin;
+pub mod bundle;
+pub mod library;
 mod order;
 mod playlist;
 mod render;
@@ -27,7 +29,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub use archive::{Archive, ReadAt};
-pub use builtin::{OSCILLOSCOPE, WATERFALL};
+pub use builtin::{OSCILLOSCOPE, WATERFALL, cover_colours};
 use crossbeam_channel::Sender;
 use infrasonic_engine::scope::Scope;
 pub use order::Order;
@@ -35,9 +37,8 @@ use parking_lot::Mutex;
 pub use playlist::{Collections, preset_name};
 
 /// How the visualizer renders.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Settings {
     /// Frames per second; the display's own rate caps it.
     pub fps: u32,
@@ -72,8 +73,7 @@ pub const MAX_DELAY_MS: u32 = 1000;
 pub const MAX_LATENCY_MS: u32 = 2000;
 
 /// Colours of the oscilloscope and the waterfall, from quiet (dark) to loud (bright).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Scheme {
     /// Green, like a cathode-ray oscilloscope.
     Phosphor,
@@ -95,8 +95,7 @@ pub enum Scheme {
 }
 
 /// What the oscilloscope shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ScopeView {
     /// The middle of both channels.
     Wave,
@@ -107,17 +106,15 @@ pub enum ScopeView {
 }
 
 /// How long the oscilloscope's trace glows after.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Afterglow {
     Off,
     Short,
     Long,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct OscilloscopeSettings {
     pub view: ScopeView,
     pub afterglow: Afterglow,
@@ -140,9 +137,8 @@ impl Default for OscilloscopeSettings {
 }
 
 /// The spectrum waterfall: frequency across, time running down (on a wide window, from right to left).
-#[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WaterfallSettings {
     /// Seconds the window shows (1–60).
     pub seconds: f32,

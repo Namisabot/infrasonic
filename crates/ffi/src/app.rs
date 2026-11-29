@@ -1361,7 +1361,7 @@ impl Infrasonic {
     /// number of presets found.
     pub fn visualizer_set_collections(&self, roots: Vec<String>) -> u32 {
         let roots: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
-        let collections = infrasonic_visualizer::Collections::scan(&roots);
+        let collections = infrasonic_visualizer::Collections::new(&roots, Vec::new());
         let n = u32::try_from(collections.len()).unwrap_or(u32::MAX);
         self.visualizer.set_collections(collections);
         n

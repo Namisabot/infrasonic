@@ -10,9 +10,8 @@ use crate::builtin::{OSCILLOSCOPE, Scene, WATERFALL};
 
 /// Which presets the visualizer plays, and how. Presets are named by their id: the path in the collection, such as
 /// `Fractal/Name.milk`, or `builtin:oscilloscope` and `builtin:waterfall` for the scenes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Order {
     /// The presets to play, in their order; `None` plays all presets of the collections, sorted by id, and after
     /// them the scenes if `scenes_in_all`. Presets the collections do not hold are left out.

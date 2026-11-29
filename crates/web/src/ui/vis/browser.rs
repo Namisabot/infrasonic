@@ -4,12 +4,12 @@
 
 use std::collections::BTreeSet;
 
+use infrasonic_visualizer::library::{preset_category, top_category};
 use leptos::prelude::*;
 
 use super::lists::{AddToList, Lists};
 use super::preset_label;
 use crate::i18n::{t, tf};
-use crate::presets::{preset_category, top_category};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{Route, app};
 

@@ -916,7 +916,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tmp");
         std::fs::create_dir_all(dir.path().join("presets/Test")).expect("mkdir");
         std::fs::write(dir.path().join("presets/Test/glow.milk"), PRESET).expect("write");
-        let collections = Collections::scan(&[dir.path().into()]);
+        let collections = Collections::new(&[dir.path().into()], Vec::new());
         assert!(collections.contains("Test/glow.milk"));
         let (w, h) = (64, 36);
         let texture = picture(&device, w, h);

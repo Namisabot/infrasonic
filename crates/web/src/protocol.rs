@@ -171,23 +171,7 @@ pub enum Storing {
     },
 }
 
-/// Why a collection could not be stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Problem {
-    /// The site did not deliver it.
-    Unreachable,
-    /// It cannot be read, or is not what its index or manifest says.
-    Damaged,
-    /// It is larger than a collection may be.
-    TooLarge,
-    /// It holds no presets.
-    NoPresets,
-    /// The browser's storage refused it.
-    Storage,
-}
-
-/// A [`Problem`] with what went wrong in detail.
-pub type Failure = (Problem, String);
+pub use infrasonic_visualizer::bundle::{Failure, Problem};
 
 impl ToWorker {
     pub fn to_json(&self) -> String {

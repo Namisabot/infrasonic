@@ -43,6 +43,31 @@ impl ReadAt for Vec<u8> {
     }
 }
 
+/// An archive file, read at any offset.
+#[cfg(not(target_arch = "wasm32"))]
+struct FileAt {
+    file: std::sync::Mutex<std::fs::File>,
+    size: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ReadAt for FileAt {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), String> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut f = self
+            .file
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        f.seek(SeekFrom::Start(offset))
+            .and_then(|_| f.read_exact(buf))
+            .map_err(|e| e.to_string())
+    }
+}
+
 /// Entries one archive may hold: the full collection has about 9,300.
 pub const MAX_ENTRIES: usize = 60_000;
 /// The largest central directory read.
@@ -88,6 +113,18 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
 }
 
 impl Archive {
+    /// Read the central directory of the archive file at `path`; its entries are read from the
+    /// file when they are needed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_file(path: &std::path::Path) -> Result<Self, String> {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let size = file.metadata().map_err(|e| e.to_string())?.len();
+        Self::open(Box::new(FileAt {
+            file: std::sync::Mutex::new(file),
+            size,
+        }))
+    }
+
     /// Read the central directory of the archive in `data`.
     pub fn open(data: Box<dyn ReadAt>) -> Result<Self, String> {
         let len = data.size();
@@ -276,6 +313,17 @@ pub fn write(files: &[(&str, &[u8])]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_an_archive_file_where_it_lies() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let path = dir.path().join("presets.zip");
+        std::fs::write(&path, write(&[("a.milk", b"one"), ("b.milk", b"two")])).expect("write");
+        let a = Archive::open_file(&path).expect("open");
+        assert_eq!(a.names().collect::<Vec<_>>(), ["a.milk", "b.milk"]);
+        assert_eq!(a.read(1, 10).expect("read"), b"two");
+        assert!(Archive::open_file(&dir.path().join("none.zip")).is_err());
+    }
 
     #[test]
     fn reads_stored_and_deflated_entries() {

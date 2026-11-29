@@ -165,6 +165,8 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
 
 ### Fixed
 
+- Web player: a preset collection that holds one file twice in place of a missing one is no
+  longer taken as complete.
 - All players: a song that does not end, or one larger than 2 GB (512 MB on 32-bit phones), stops
   with an error instead of filling the memory until the player is killed; a cached or pinned
   download stops there too instead of filling the disk.

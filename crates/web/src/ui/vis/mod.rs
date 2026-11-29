@@ -10,7 +10,9 @@
 //! and on its own page, the preset sheet, the preset browser and the user's lists, and the
 //! visualizer's settings with its collections.
 
-use infrasonic_visualizer::{OSCILLOSCOPE, WATERFALL};
+use infrasonic_visualizer::bundle::BundleIndex;
+use infrasonic_visualizer::library::PresetLibrary;
+use infrasonic_visualizer::{OSCILLOSCOPE, WATERFALL, preset_name};
 use js_sys::{Array, Object, Reflect};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -33,11 +35,9 @@ pub use settings::settings;
 
 use super::App;
 use super::widgets::cover_url;
-use crate::bundle::BundleIndex;
 use crate::i18n::t;
-use crate::presets::{PresetLibrary, preset_name};
 use crate::protocol::{FromVisualizer, Source, Storing, ToVisualizer, parse};
-use crate::store::{OwnArchive, VisPrefs, bundle_file};
+use crate::store::{self, OwnArchive, VisPrefs, bundle_file};
 
 /// Longest side of the picture in pixels without HD; the browser enlarges it for free.
 const MAX_SIDE: f64 = 1280.0;
@@ -121,7 +121,7 @@ impl Vis {
     pub fn new(toast: RwSignal<Option<(String, bool)>>) -> Self {
         Self {
             prefs: RwSignal::new(VisPrefs::load()),
-            library: RwSignal::new(PresetLibrary::load()),
+            library: RwSignal::new(store::load_library()),
             current: RwSignal::new(None),
             held: RwSignal::new(false),
             error: RwSignal::new(None),
@@ -394,7 +394,7 @@ impl Vis {
             of: index.bytes,
         }));
         self.send(&ToVisualizer::Install {
-            url: index.url(),
+            url: format!("visualizer/{}", index.archive),
             version: index.version,
             sha256: index.sha256.clone(),
             bytes: index.bytes,
@@ -537,7 +537,7 @@ impl Vis {
     pub fn edit(&self, change: impl FnOnce(&mut PresetLibrary)) {
         let kept = self.library.try_update(|l| {
             change(l);
-            l.save()
+            store::save_library(l)
         });
         self.kept(kept);
     }

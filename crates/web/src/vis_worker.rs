@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use infrasonic_engine::output::OutputSpec;
 use infrasonic_engine::scope::Scope;
-use infrasonic_visualizer::{Collections, Limits, Visualizer};
+use infrasonic_visualizer::{Collections, Limits, Visualizer, cover_colours};
 use js_sys::{Float32Array, Reflect};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -20,7 +20,6 @@ use web_sys::{Blob, DedicatedWorkerGlobalScope, File, MessageEvent, MessagePort,
 
 use crate::archives;
 use crate::js::err as js_err;
-use crate::presets::cover_colours;
 use crate::protocol::{FromVisualizer, Storing, ToVisualizer, parse};
 /// Side of the picture the cover's colours are taken from.
 const COVER_SIDE: u32 = 48;
@@ -149,7 +148,7 @@ fn handle(m: ToVisualizer, extra: Extra) {
                 if with_state(|s| s.loading) != Some(n) {
                     return;
                 }
-                vis.set_collections(Collections::archives(opened));
+                vis.set_collections(Collections::new(&[], opened));
                 post(&FromVisualizer::Presets {
                     ids: vis.presets(),
                     failed,

@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! The visualizer's presets as the page keeps them: favourites, skipped presets, the user's own
-//! lists and which list plays ([`PresetLibrary`]), their names and categories, and the colours of
-//! a cover for the cover scheme.
+//! The presets as the players keep them: favourites, skipped presets, the user's own lists, which
+//! list plays and the presets given to songs ([`PresetLibrary`]), and the categories of presets.
 //!
 //! A preset is known by its id: its path in the collection, such as `Fractal/Name.milk`, so that
 //! it stays the same across updates of the collection; the visualizer's own scenes are
 //! `builtin:…` ([`OSCILLOSCOPE`], [`WATERFALL`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub use infrasonic_visualizer::preset_name;
-use infrasonic_visualizer::{OSCILLOSCOPE, Order, WATERFALL};
 use serde::{Deserialize, Serialize};
 
-/// The directory of the browser's storage (origin private file system) that holds the archives.
-pub const STORE_DIR: &str = "visualizer";
+use crate::{OSCILLOSCOPE, Order, WATERFALL};
 
 /// Lists the visualizer can play from, by key: all presets, the favourites, the scenes, a
 /// category of the collection (`category:Fractal`) or a list of the user's own (`list:<id>`);
@@ -26,7 +22,8 @@ pub const BUILTIN: &str = "builtin";
 pub const CATEGORY: &str = "category:";
 pub const LIST: &str = "list:";
 
-/// Lists of the user's own, presets in one, and presets marked as favourite or skipped, at most.
+/// Lists of the user's own, presets in one, and presets marked as favourite or skipped or given to
+/// a song, at most.
 pub const MAX_LISTS: usize = 200;
 pub const MAX_LIST_PRESETS: usize = 2_000;
 pub const MAX_MARKED: usize = 50_000;
@@ -51,9 +48,9 @@ pub struct PresetList {
     pub presets: Vec<String>,
 }
 
-/// Favourites, skipped presets and the user's preset lists, and which list plays. A favourite is
-/// never skipped and a skipped preset never a favourite; skipped presets are left out of every
-/// list, the user's own too.
+/// Favourites, skipped presets and the user's preset lists, which list plays, and the presets given
+/// to songs (by song id). A favourite is never skipped and a skipped preset never a favourite;
+/// skipped presets are left out of every list, the user's own too.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PresetLibrary {
@@ -62,7 +59,9 @@ pub struct PresetLibrary {
     pub lists: Vec<PresetList>,
     pub playing: String,
     /// Lists (by key) played in their order; the others are shuffled.
+    #[serde(alias = "inOrder")]
     pub in_order: BTreeSet<String>,
+    pub songs: BTreeMap<String, String>,
 }
 
 impl Default for PresetLibrary {
@@ -73,6 +72,7 @@ impl Default for PresetLibrary {
             lists: Vec::new(),
             playing: ALL.into(),
             in_order: BTreeSet::new(),
+            songs: BTreeMap::new(),
         }
     }
 }
@@ -94,6 +94,9 @@ impl PresetLibrary {
         trim(&mut l.favorites, MAX_MARKED);
         trim(&mut l.skipped, MAX_MARKED);
         trim(&mut l.in_order, MAX_LISTS + 64);
+        while l.songs.len() > MAX_MARKED {
+            l.songs.pop_last();
+        }
         l.lists.truncate(MAX_LISTS);
         for list in &mut l.lists {
             list.name = list.name.chars().take(MAX_NAME).collect();
@@ -121,6 +124,19 @@ impl PresetLibrary {
         } else if self.skipped.len() < MAX_MARKED {
             self.skipped.insert(id.to_owned());
             self.favorites.remove(id);
+        }
+    }
+
+    /// Give `song` the preset `id`, or (none) none.
+    pub fn for_song(&mut self, song: &str, id: Option<&str>) {
+        match id {
+            None => {
+                self.songs.remove(song);
+            }
+            Some(id) if self.songs.contains_key(song) || self.songs.len() < MAX_MARKED => {
+                self.songs.insert(song.to_owned(), id.to_owned());
+            }
+            Some(_) => {}
         }
     }
 
@@ -271,42 +287,10 @@ impl PresetLibrary {
     }
 }
 
-/// Two colours of a cover from its RGBA `pixels`: a dark one from the darker half and a bright
-/// one from the most colourful quarter of the lighter half, each brought to a fixed brightness so
-/// that the scheme runs from dark to bright on any cover.
-pub fn cover_colours(pixels: &[u8]) -> ([u8; 3], [u8; 3]) {
-    let mut px: Vec<[u8; 3]> = pixels.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
-    let lum = |c: &[u8; 3]| 30 * u32::from(c[0]) + 59 * u32::from(c[1]) + 11 * u32::from(c[2]);
-    let chroma = |c: &[u8; 3]| c.iter().max().unwrap_or(&0) - c.iter().min().unwrap_or(&0);
-    px.sort_by_key(lum);
-    let half = px.len() / 2;
-    let mut light = px[half..].to_vec();
-    light.sort_by_key(|c| std::cmp::Reverse(chroma(c)));
-    (
-        mean(&px[..half.max(1).min(px.len())], 90),
-        mean(&light[..(light.len() / 4).max(1).min(light.len())], 255),
-    )
-}
-
-/// The mean colour of `pixels`, scaled so that its strongest channel is `top`; gray if there are
-/// none or all are black.
-fn mean(pixels: &[[u8; 3]], top: u8) -> [u8; 3] {
-    let mut sums = [0u64; 3];
-    for c in pixels {
-        for (s, v) in sums.iter_mut().zip(c) {
-            *s += u64::from(*v);
-        }
-    }
-    let strongest = sums.iter().copied().max().unwrap_or(0);
-    if strongest == 0 {
-        return [top; 3];
-    }
-    sums.map(|s| (s as f64 / strongest as f64 * f64::from(top)).round() as u8)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preset_name;
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| (*s).to_owned()).collect()
@@ -382,23 +366,17 @@ mod tests {
     }
 
     #[test]
-    fn cover_colours_come_from_its_shadows_and_its_brightest_colours() {
-        // half black-blue, half bright red and some white
-        let mut px = Vec::new();
-        for _ in 0..50 {
-            px.extend([0, 0, 40, 255]);
-        }
-        for i in 0..50 {
-            px.extend(if i < 20 {
-                [250, 10, 10, 255]
-            } else {
-                [240, 240, 240, 255]
-            });
-        }
-        let (dark, bright) = cover_colours(&px);
-        assert_eq!(dark, [0, 0, 90]);
-        assert_eq!(bright, [255, 10, 10]);
-        assert_eq!(cover_colours(&[]), ([90; 3], [255; 3]));
-        assert_eq!(cover_colours(&[0, 0, 0, 255]), ([90; 3], [255; 3]));
+    fn songs_keep_their_presets_and_the_app_s_old_file_reads() {
+        let mut l = PresetLibrary::default();
+        l.for_song("s1", Some("A/1.milk"));
+        l.for_song("s2", Some("A/2.milk"));
+        l.for_song("s2", None);
+        assert_eq!(l.songs.get("s1").map(String::as_str), Some("A/1.milk"));
+        assert!(!l.songs.contains_key("s2"));
+        let old = r#"{"favorites":["A/1.milk"],"skipped":[],"lists":[{"id":"x","name":"Mine","presets":["A/2.milk"]}],
+            "playing":"list:x","inOrder":["list:x"],"songs":{"s1":"A/1.milk"}}"#;
+        let l = PresetLibrary::from_json(old);
+        assert!(!l.shuffled("list:x") && l.playing == "list:x");
+        assert_eq!((l.lists[0].name.as_str(), l.songs.len()), ("Mine", 1));
     }
 }

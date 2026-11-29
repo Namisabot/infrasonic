@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The user's own preset lists: adding presets to them, and the lists in the preset browser.
 
+use infrasonic_visualizer::library::{LIST, preset_category};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::preset_label;
 use crate::i18n::{t, tf};
-use crate::presets::{LIST, preset_category};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::{Route, app};
 

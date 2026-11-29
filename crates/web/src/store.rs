@@ -11,7 +11,7 @@ use infrasonic_visualizer::{
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_arch = "wasm32")]
-use crate::presets::PresetLibrary;
+use infrasonic_visualizer::library::PresetLibrary;
 
 #[cfg(target_arch = "wasm32")]
 const PROFILES: &str = "infrasonic.profiles";
@@ -421,17 +421,18 @@ impl VisPrefs {
     }
 }
 
+/// The preset library as the browser keeps it.
 #[cfg(target_arch = "wasm32")]
-impl PresetLibrary {
-    pub fn load() -> Self {
-        storage()
-            .and_then(|s| s.get_item(LIBRARY).ok().flatten())
-            .map(|t| PresetLibrary::from_json(&t))
-            .unwrap_or_default()
-    }
-    pub fn save(&self) -> bool {
-        keep(LIBRARY, &self.to_json())
-    }
+pub fn load_library() -> PresetLibrary {
+    storage()
+        .and_then(|s| s.get_item(LIBRARY).ok().flatten())
+        .map(|t| PresetLibrary::from_json(&t))
+        .unwrap_or_default()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn save_library(library: &PresetLibrary) -> bool {
+    keep(LIBRARY, &library.to_json())
 }
 
 #[cfg(test)]
