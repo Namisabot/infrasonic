@@ -10,17 +10,17 @@
 use std::sync::Arc;
 
 use infrasonic_visualizer::{Archive, ReadAt};
-use js_sys::{Reflect, Uint8Array};
+use js_sys::Uint8Array;
 use sha2::{Digest, Sha256};
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{
     Blob, DedicatedWorkerGlobalScope, File, FileReaderSync, FileSystemDirectoryHandle,
-    FileSystemFileHandle, FileSystemSyncAccessHandle, ReadableStreamDefaultReader, Response,
+    FileSystemFileHandle, FileSystemSyncAccessHandle, Response,
 };
 
 use crate::bundle::{MAX_ARCHIVE, check, hex};
-use crate::js::err as js_err;
+use crate::js::{err as js_err, read_body};
 use crate::presets::STORE_DIR;
 use crate::protocol::{Failure, Problem, Source, Storing};
 use crate::store::bundle_file;
@@ -138,26 +138,11 @@ async fn download(
 ) -> Result<(), Failure> {
     let unreachable = |e: String| (Problem::Unreachable, e);
     let resp = get(url).await.map_err(unreachable)?;
-    let reader: ReadableStreamDefaultReader = resp
-        .body()
-        .ok_or_else(|| unreachable("no response body".into()))?
-        .get_reader()
-        .unchecked_into();
     let mut out = Writer::new(handle).await.map_err(storage)?;
     let mut hash = Sha256::new();
     let mut reported = 0;
-    loop {
-        let chunk = JsFuture::from(reader.read())
-            .await
-            .map_err(|e| unreachable(js_err(e)))?;
-        if Reflect::get(&chunk, &"done".into()).is_ok_and(|d| d.is_truthy()) {
-            break;
-        }
-        let part = Reflect::get(&chunk, &"value".into())
-            .ok()
-            .and_then(|v| v.dyn_into::<Uint8Array>().ok())
-            .ok_or_else(|| unreachable("no bytes in the response".into()))?
-            .to_vec();
+    read_body(&resp, unreachable, |part| {
+        let part = part.to_vec();
         if out.at + part.len() as u64 > bytes {
             return Err(damaged(
                 "the collection is larger than its index says".into(),
@@ -172,7 +157,9 @@ async fn download(
                 of: bytes,
             });
         }
-    }
+        Ok(())
+    })
+    .await?;
     if out.at != bytes || hex(hash) != sha256 {
         return Err(damaged("the collection does not match its index".into()));
     }

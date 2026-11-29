@@ -10,8 +10,9 @@ use std::sync::Arc;
 
 use infrasonic_engine::output::{OutputSpec, PullHandle, PullOutputFactory};
 use infrasonic_engine::scope::{Scope, ScopeReader, ScopedOutputFactory};
+use infrasonic_engine::source::MAX_STREAM_BYTES;
 use infrasonic_engine::{Engine, EngineConfig, Event, PlayState, Pump};
-use js_sys::{Array, Float32Array, Object, Reflect, Uint8Array};
+use js_sys::{Array, Float32Array, Object, Reflect};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -408,10 +409,30 @@ async fn download(url: &str) -> Result<Vec<u8>, Failure> {
             Failure::Final(msg)
         });
     }
-    let buf = JsFuture::from(resp.array_buffer().map_err(js)?)
-        .await
-        .map_err(js)?;
-    let bytes = Uint8Array::new(&buf).to_vec();
+    // Read in pieces up to the limit: a stream without end must not fill the memory.
+    let limit = MAX_STREAM_BYTES as usize;
+    let announced = resp
+        .headers()
+        .get("content-length")
+        .ok()
+        .flatten()
+        .and_then(|l| l.parse::<usize>().ok());
+    let too_large = || Failure::Final(format!("the song is larger than {} MB", limit >> 20));
+    if announced.is_some_and(|n| n > limit) {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(announced.unwrap_or(0));
+    crate::js::read_body(&resp, Failure::Again, |part| {
+        let at = bytes.len();
+        let n = part.length() as usize;
+        if at + n > limit {
+            return Err(too_large());
+        }
+        bytes.resize(at + n, 0);
+        part.copy_to(&mut bytes[at..]);
+        Ok(())
+    })
+    .await?;
     // Subsonic errors come back as a small JSON or XML body with status 200.
     if bytes.len() < 2048 && (bytes.starts_with(b"{") || bytes.starts_with(b"<?xml")) {
         return Err(Failure::Final(String::from_utf8_lossy(&bytes).into_owned()));

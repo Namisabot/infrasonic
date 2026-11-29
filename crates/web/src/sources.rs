@@ -5,17 +5,28 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use infrasonic_engine::source::StreamReader;
 use infrasonic_engine::{Error, MediaSource, SourceProvider, Track};
 use parking_lot::Mutex;
 
-/// Songs kept in memory besides the ones loading (current, next, a few recent).
+/// Songs kept in memory besides the ones loading (current, next, a few recent), and the most
+/// bytes they may take together: beyond either, the oldest go. WebAssembly has 4 GB.
 const KEEP: usize = 6;
+const KEEP_BYTES: usize = 1 << 30;
+
+/// A song in memory, shared by the store and the decoder that plays it.
+#[derive(Debug, Clone)]
+struct Song(Arc<Vec<u8>>);
+
+impl AsRef<[u8]> for Song {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
 
 #[derive(Debug, Clone)]
 enum State {
     Loading,
-    Ready(Arc<Vec<u8>>),
+    Ready(Song),
     Failed(String),
 }
 
@@ -30,9 +41,19 @@ struct Inner {
 }
 
 /// Download state shared by the engine (through [`SourceProvider`]) and the host.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Sources {
     inner: Mutex<Inner>,
+    keep_bytes: usize,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::default(),
+            keep_bytes: KEEP_BYTES,
+        }
+    }
 }
 
 impl Sources {
@@ -65,10 +86,20 @@ impl Sources {
         match result {
             Ok(bytes) => {
                 g.songs
-                    .insert(id.to_string(), State::Ready(Arc::new(bytes)));
+                    .insert(id.to_string(), State::Ready(Song(Arc::new(bytes))));
                 g.order.retain(|x| x != id);
                 g.order.push_back(id.to_string());
-                while g.order.len() > KEEP {
+                let size = |g: &Inner| {
+                    g.order
+                        .iter()
+                        .filter_map(|id| match g.songs.get(id) {
+                            Some(State::Ready(s)) => Some(s.0.len()),
+                            _ => None,
+                        })
+                        .sum::<usize>()
+                };
+                // The song that just came stays; a decoder that plays an older one keeps it.
+                while g.order.len() > KEEP || (g.order.len() > 1 && size(&g) > self.keep_bytes) {
                     if let Some(old) = g.order.pop_front() {
                         g.songs.remove(&old);
                     }
@@ -109,7 +140,7 @@ impl SourceProvider for Sources {
     fn open(&self, track: &Track) -> Result<Box<dyn MediaSource>, Error> {
         let state = self.inner.lock().songs.get(&track.id).cloned();
         match state {
-            Some(State::Ready(bytes)) => Ok(Box::new(StreamReader::from_bytes(bytes.to_vec()))),
+            Some(State::Ready(song)) => Ok(Box::new(std::io::Cursor::new(song))),
             Some(State::Failed(e)) => {
                 // A later play of the same song tries again.
                 self.retry(&track.id);
@@ -131,6 +162,7 @@ impl SourceProvider for Sources {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read;
 
     #[test]
     fn downloads_once_and_evicts_old_songs() {
@@ -149,6 +181,34 @@ mod tests {
         }
         assert_eq!(s.counts(), (KEEP, 0));
         assert!(!s.is_ready(&t), "s0 was evicted and loads again");
+    }
+
+    #[test]
+    fn large_songs_make_room() {
+        let s = Sources {
+            keep_bytes: 10,
+            ..Sources::default()
+        };
+        s.set_urls((0..3).map(|i| (format!("s{i}"), format!("u{i}"))));
+        let t0 = Track::new("s0", "Song 0");
+        s.want("s0");
+        s.finished("s0", Ok(vec![1; 6]));
+        let mut playing = s.open(&t0).expect("open");
+        s.want("s1");
+        s.finished("s1", Ok(vec![2; 6]));
+        assert!(
+            s.is_loaded("s1") && !s.is_loaded("s0"),
+            "12 bytes > 10: the oldest went"
+        );
+        let mut b = Vec::new();
+        playing.read_to_end(&mut b).expect("read");
+        assert_eq!(b, [1; 6], "the decoder still has what it plays");
+        s.want("s2");
+        s.finished("s2", Ok(vec![3; 20]));
+        assert!(
+            s.is_loaded("s2") && !s.is_loaded("s1"),
+            "a song larger than the budget stays, alone"
+        );
     }
 
     #[test]
