@@ -33,7 +33,8 @@ pub fn server_key(url: &str, username: &str) -> String {
     format!("{h:016x}")
 }
 
-/// File name for a song id: safe characters are kept, anything else is hex encoded.
+/// File name for a song id: a short id of safe characters as it is, any other as a hash of the
+/// whole id, so that two ids never share a file and the name stays short.
 fn safe_name(id: &str) -> String {
     if !id.is_empty()
         && id.len() <= 100
@@ -43,11 +44,13 @@ fn safe_name(id: &str) -> String {
     {
         id.to_string()
     } else {
-        let mut s = String::from("x");
-        for b in id.bytes().take(100) {
-            s.push_str(&format!("{b:02x}"));
+        // FNV-1a with 128 bits: no collisions among the ids of a library.
+        let mut h: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+        for b in id.bytes() {
+            h ^= u128::from(b);
+            h = h.wrapping_mul(0x0000_0000_0100_0000_0000_0000_0000_013b);
         }
-        s
+        format!("x{h:032x}")
     }
 }
 
@@ -148,7 +151,9 @@ impl AudioCache {
         } else {
             (self.dir.clone(), self.cache_path(id, variant))
         };
-        let tmp = dir.join(format!(".{}.{}.part", safe_name(id), std::process::id()));
+        // Named after the target, so that downloads of the song in other variants keep apart.
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let tmp = dir.join(format!(".{name}.{}.part", std::process::id()));
         let file = std::fs::create_dir_all(&dir)
             .and_then(|()| std::fs::File::create(&tmp))
             .map_err(|e| tracing::warn!("cache: cannot create {}: {e}", tmp.display()))
@@ -420,6 +425,40 @@ mod tests {
         drop(w);
         assert_eq!(c.lookup("x", "raw"), None);
         assert_eq!(c.usage().files, 0, "no partial files left");
+    }
+
+    #[test]
+    fn long_ids_and_variants_keep_apart() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let c = Arc::new(AudioCache::new(dir.path(), dir.path(), "srv", 1 << 20));
+        // Two ids that share their first 100 bytes, as path-based ids of one folder do.
+        let folder = "L211c2ljL1NvbWUgQXJ0aXN0L1NvbWUgTG9uZyBBbGJ1bSBUaXRsZSAoRGVsdXhlIEVkaXRpb24p"
+            .repeat(2);
+        let (one, two) = (
+            format!("{folder}/MDEuZmxhYw=="),
+            format!("{folder}/MDIuZmxhYw=="),
+        );
+        for (id, bytes) in [(&one, b"one"), (&two, b"two")] {
+            let mut w = c.begin(id, "raw", false).expect("writer");
+            w.write(bytes);
+            assert!(w.commit(Some(3)).is_some());
+        }
+        let read =
+            |id: &str, v: &str| std::fs::read(c.lookup(id, v).expect("cached")).expect("read");
+        assert_eq!(
+            (read(&one, "raw"), read(&two, "raw")),
+            (b"one".to_vec(), b"two".to_vec())
+        );
+        // The same song in two variants at once: each download has a file of its own.
+        let mut raw = c.begin("s", "raw", false).expect("raw");
+        let mut mp3 = c.begin("s", "mp3-128", false).expect("mp3");
+        raw.write(b"flac data");
+        mp3.write(b"mp3");
+        raw.write(b"!");
+        assert!(mp3.commit(Some(3)).is_some());
+        assert!(raw.commit(Some(10)).is_some());
+        assert_eq!(read("s", "raw"), b"flac data!");
+        assert_eq!(read("s", "mp3-128"), b"mp3");
     }
 
     #[test]
