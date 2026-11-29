@@ -111,32 +111,32 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.fionapreroll.infrasonic.R
+import io.github.fionapreroll.infrasonic.core.PresetLibrary
 import io.github.fionapreroll.infrasonic.core.VisualizerSettings
+import io.github.fionapreroll.infrasonic.core.presetName
 import io.github.fionapreroll.infrasonic.data.Graph
 import io.github.fionapreroll.infrasonic.ui.VisualizerSize
 import io.github.fionapreroll.infrasonic.ui.swipeStep
 import io.github.fionapreroll.infrasonic.visualizer.BundleState
 import io.github.fionapreroll.infrasonic.visualizer.OSCILLOSCOPE
-import io.github.fionapreroll.infrasonic.visualizer.PresetLibrary
 import io.github.fionapreroll.infrasonic.visualizer.Presets
 import io.github.fionapreroll.infrasonic.visualizer.Rendering
 import io.github.fionapreroll.infrasonic.visualizer.SceneScheme
 import io.github.fionapreroll.infrasonic.visualizer.SongPresets
 import io.github.fionapreroll.infrasonic.visualizer.VisualizerSurface
 import io.github.fionapreroll.infrasonic.visualizer.WATERFALL
-import io.github.fionapreroll.infrasonic.visualizer.presetName
 import io.github.fionapreroll.infrasonic.visualizer.rendering
 import io.github.fionapreroll.infrasonic.visualizer.sceneSettings
 import io.github.fionapreroll.infrasonic.visualizer.screenBrightness
 import io.github.fionapreroll.infrasonic.visualizer.visualizerDelay
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** Whether the controls over the visualizer show fully: after a touch, for the UI timeout. */
 @Stable
@@ -233,7 +233,7 @@ fun rememberVisualizer(): VisualizerStatus {
     val ids by Presets.ids.collectAsState()
     val scenesInAll by prefs.visualizerScenesInAll.flow.collectAsState()
     LaunchedEffect(library, ids, scenesInAll) {
-        withContext(Dispatchers.IO) { Graph.core.visualizerSetOrder(library.order(ids, scenesInAll)) }
+        withContext(Dispatchers.IO) { Graph.core.visualizerPlayLibrary(scenesInAll) }
     }
     LaunchedEffect(Unit) {
         while (true) {
@@ -814,7 +814,7 @@ fun PresetBundleDialog() {
             title = { Text(stringResource(R.string.visualizer_bundle_title)) },
             text = {
                 val presets = pluralStringResource(R.plurals.visualizer_presets_count, s.bundle.presets, s.bundle.presets)
-                Text(stringResource(R.string.visualizer_bundle_text, s.bundle.version, presets, s.bundle.megabytes()))
+                Text(stringResource(R.string.visualizer_bundle_text, s.bundle.version, presets, s.bundle.megabytes))
             },
             confirmButton = {
                 TextButton({ Presets.download(context, s.bundle) }) { Text(stringResource(R.string.visualizer_download)) }

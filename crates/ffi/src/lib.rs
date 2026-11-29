@@ -12,10 +12,12 @@
 mod android;
 mod app;
 mod lrc;
+mod presets;
 mod resume;
 mod types;
 
 pub use app::{Infrasonic, PlayerCommand, PlayerListener};
+pub use presets::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();

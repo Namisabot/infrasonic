@@ -145,6 +145,8 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
 
 ### Changed
 
+- Android: the full preset collection stays as it was downloaded instead of being unpacked, so it
+  takes about 30 MB of storage instead of about 110 MB.
 - All players: the songs after the playing one are downloaded one at a time, once the playing
   song is in, so prefetching never competes with playback.
 - All players: playback goes on through changes of the output device and through network drops;

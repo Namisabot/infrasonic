@@ -3,6 +3,10 @@ package io.github.fionapreroll.infrasonic.visualizer
 
 import android.content.Context
 import io.github.fionapreroll.infrasonic.BuildConfig
+import io.github.fionapreroll.infrasonic.core.FfiException
+import io.github.fionapreroll.infrasonic.core.PresetBundle
+import io.github.fionapreroll.infrasonic.core.checkPresetBundle
+import io.github.fionapreroll.infrasonic.core.presetBundle
 import io.github.fionapreroll.infrasonic.data.Graph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -34,11 +38,13 @@ sealed interface BundleState {
  * The visualizer's presets: 24 starters shipped in the app (assets/visualizer) and, if the user asks for it, the full
  * collection from the Lactea fork's releases. Nothing is downloaded and no release is looked at unless the user taps
  * "Download" or switches on the check for new collections. A download must have the size and SHA-256 its index
- * names, and every file in it the size and SHA-256 of the bundle's manifest ([PresetBundle.install]); a bundle is
- * unpacked next to the old one and replaces it only once it is complete.
+ * names, and every file in it the size and SHA-256 of the collection's manifest ([checkPresetBundle]); the archive is
+ * kept as it is, the visualizer reads it, and it replaces the old one only once it is complete.
  */
 object Presets {
     private const val TIMEOUT_MS = 15_000
+    /** The largest index read. */
+    private const val MAX_INDEX = 4 * 1024
     private const val STARTER_VERSION = 1
 
     private val _state = MutableStateFlow<BundleState>(BundleState.Idle)
@@ -56,11 +62,13 @@ object Presets {
 
     private fun root(context: Context) = File(context.filesDir, "visualizer")
     private fun starter(context: Context) = File(root(context), "starter")
-    private fun bundleDir(context: Context, version: Int) = File(root(context), "bundle-$version")
+    private fun bundleFile(context: Context, version: Int) = File(root(context), bundleName(version))
 
     /** Install the starters if needed and point the visualizer at the collections. Call off the main thread. */
     suspend fun prepare(context: Context) = withContext(Dispatchers.IO) {
         installStarters(context)
+        // Collections were unpacked until the visualizer read their archives.
+        root(context).listFiles { f -> f.isDirectory && f.name.startsWith("bundle-") }?.forEach { it.deleteRecursively() }
         _installed.value = installedBundle(root(context), Graph.prefs.visualizerBundle.value)
         apply(context)
     }
@@ -86,30 +94,30 @@ object Presets {
         }
     }
 
-    /** Download, check and install `bundle`, then use it. */
+    /** Download and check `bundle`, then use it. */
     fun download(context: Context, bundle: PresetBundle) {
         _state.value = BundleState.Downloading(bundle, 0f)
         job = Graph.scope.launch {
             val ok = withContext(Dispatchers.IO) {
-                val archive = File(context.cacheDir, "lactea-presets.zip")
+                val archive = bundleFile(context, bundle.version)
+                val part = File(archive.path + ".part")
                 try {
-                    fetch(bundle, archive) { p -> _state.value = BundleState.Downloading(bundle, p) }
+                    fetch(bundle, part) { p -> _state.value = BundleState.Downloading(bundle, p) }
                     _state.value = BundleState.Installing
-                    val dest = bundleDir(context, bundle.version)
-                    val tmp = File(root(context), "bundle-${bundle.version}.tmp")
-                    PresetBundle.install(archive, bundle, tmp)
-                    dest.deleteRecursively()
-                    if (!tmp.renameTo(dest)) throw IOException("cannot move the bundle into place")
+                    checkPresetBundle(part.path, bundle.version)
+                    if (!part.renameTo(archive)) throw IOException("cannot move the collection into place")
                     val old = _installed.value
                     Graph.prefs.visualizerBundle.value = bundle.version
                     _installed.value = bundle.version
                     apply(context)
-                    if (old != 0 && old != bundle.version) bundleDir(context, old).deleteRecursively()
+                    if (old != 0 && old != bundle.version) bundleFile(context, old).delete()
                     true
                 } catch (e: IOException) {
                     false
+                } catch (e: FfiException) {
+                    false
                 } finally {
-                    archive.delete()
+                    part.delete()
                 }
             }
             _state.value = if (ok) BundleState.Idle else BundleState.Failed
@@ -124,7 +132,7 @@ object Presets {
             Graph.prefs.visualizerBundle.value = 0
             _installed.value = 0
             apply(context)
-            if (old != 0) bundleDir(context, old).deleteRecursively()
+            if (old != 0) bundleFile(context, old).delete()
             _state.value = BundleState.Idle
         }
     }
@@ -137,7 +145,7 @@ object Presets {
     private fun apply(context: Context) {
         val roots = listOfNotNull(
             starter(context).path,
-            _installed.value.takeIf { it > 0 }?.let { bundleDir(context, it).path },
+            _installed.value.takeIf { it > 0 }?.let { bundleFile(context, it).path },
         )
         _count.value = Graph.core.visualizerSetCollections(roots).toInt()
         _ids.value = Graph.core.visualizerPresets()
@@ -173,9 +181,9 @@ object Presets {
                         val n = input.read(buf)
                         if (n < 0) break
                         out.write(buf, 0, n)
-                        if (out.size() > PresetBundle.MAX_INDEX) return@useConnection null
+                        if (out.size() > MAX_INDEX) return@useConnection null
                     }
-                    PresetBundle.parse(out.toString(Charsets.UTF_8.name()), BuildConfig.PRESETS_URL)
+                    presetBundle(out.toString(Charsets.UTF_8.name()))
                 }
             }
         } catch (e: IOException) {
@@ -185,7 +193,9 @@ object Presets {
 
     /** Write exactly `bundle.bytes` bytes with the right SHA-256 to `file`, or throw. */
     private suspend fun fetch(bundle: PresetBundle, file: File, progress: (Float) -> Unit) {
-        val ok = open(bundle.url).useConnection { c ->
+        file.parentFile?.mkdirs()
+        val url = "${BuildConfig.PRESETS_URL}/download/presets-v${bundle.version}/${bundle.archive}"
+        val ok = open(url).useConnection { c ->
             val sha = MessageDigest.getInstance("SHA-256")
             var total = 0L
             var shown = -1
@@ -208,7 +218,7 @@ object Presets {
                     }
                 }
             }
-            total == bundle.bytes && PresetBundle.hex(sha.digest()) == bundle.sha256
+            total == bundle.bytes && sha.digest().joinToString("") { "%02x".format(it) } == bundle.sha256
         } ?: false
         if (!ok) throw IOException("the download is not the bundle the index names")
     }
@@ -230,5 +240,8 @@ object Presets {
     }
 }
 
-/** The version of the bundle in [root] that was [saved] as installed, if it is there; 0 = only the starters. */
-internal fun installedBundle(root: File, saved: Int): Int = saved.takeIf { it > 0 && File(root, "bundle-$it").isDirectory } ?: 0
+/** The file name of collection [version]. */
+private fun bundleName(version: Int) = "lactea-presets-$version.zip"
+
+/** The version of the collection in [root] that was [saved] as installed, if it is there; 0 = only the starters. */
+internal fun installedBundle(root: File, saved: Int): Int = saved.takeIf { it > 0 && File(root, bundleName(it)).isFile } ?: 0

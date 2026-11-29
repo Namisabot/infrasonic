@@ -37,11 +37,11 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.services.storage.TestStorage
 import androidx.test.uiautomator.UiDevice
 import io.github.fionapreroll.infrasonic.core.PlayState
+import io.github.fionapreroll.infrasonic.core.presetName
 import io.github.fionapreroll.infrasonic.data.Graph
 import io.github.fionapreroll.infrasonic.ui.MainActivity
 import io.github.fionapreroll.infrasonic.visualizer.FAVORITES
 import io.github.fionapreroll.infrasonic.visualizer.Presets
-import io.github.fionapreroll.infrasonic.visualizer.presetName
 import org.junit.Assert.assertNull
 import org.junit.Assume.assumeTrue
 import org.junit.Rule

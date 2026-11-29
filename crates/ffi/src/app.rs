@@ -133,7 +133,7 @@ type Listener = Arc<RwLock<Option<Arc<dyn PlayerListener>>>>;
 #[derive(uniffi::Object)]
 pub struct Infrasonic {
     rt: tokio::runtime::Runtime,
-    data_dir: PathBuf,
+    pub(crate) data_dir: PathBuf,
     cache_dir: PathBuf,
     output: Output,
     active: RwLock<Option<Active>>,
@@ -145,7 +145,9 @@ pub struct Infrasonic {
     speed: Mutex<f32>,
     /// What every session's output plays, for the visualizer and the spectrum.
     scope: Arc<Scope>,
-    visualizer: Arc<Visualizer>,
+    pub(crate) visualizer: Arc<Visualizer>,
+    /// The visualizer's favourites, skipped presets and lists (crates/ffi/src/presets.rs).
+    pub(crate) presets: Mutex<infrasonic_visualizer::library::PresetLibrary>,
     /// The spectrum behind the equalizer curve, while the app shows it.
     meter: Mutex<Option<Meter>>,
 }
@@ -266,6 +268,7 @@ impl Infrasonic {
             })?;
         let data_dir: PathBuf = data_dir.into();
         let settings = read_json(&data_dir.join(SETTINGS_FILE)).unwrap_or_default();
+        let presets = Mutex::new(crate::presets::load(&data_dir));
         let scope = Scope::new();
         Ok(Arc::new(Self {
             rt,
@@ -284,6 +287,7 @@ impl Infrasonic {
             },
             scope,
             meter: Mutex::new(None),
+            presets,
         }))
     }
 
@@ -1356,12 +1360,26 @@ impl Infrasonic {
 /// `VisualizerSurface` (crates/ffi/src/android.rs) and shows what the player plays.
 #[uniffi::export]
 impl Infrasonic {
-    /// Read presets from these collection directories (each with `presets/` and `textures/`;
-    /// missing ones are skipped). Scans them, so call it off the main thread. Returns the
-    /// number of presets found.
+    /// Read presets from these collections: directories (each with `presets/` and `textures/`;
+    /// missing ones are skipped) and then ZIP archives (`….zip`, laid out the same way), later
+    /// ones winning. Scans them, so call it off the main thread. Returns the number of presets
+    /// found.
     pub fn visualizer_set_collections(&self, roots: Vec<String>) -> u32 {
-        let roots: Vec<PathBuf> = roots.into_iter().map(PathBuf::from).collect();
-        let collections = infrasonic_visualizer::Collections::new(&roots, Vec::new());
+        let (zips, dirs): (Vec<PathBuf>, Vec<PathBuf>) = roots
+            .into_iter()
+            .map(PathBuf::from)
+            .partition(|p| p.extension().is_some_and(|x| x == "zip"));
+        let archives = zips
+            .iter()
+            .filter_map(|p| match infrasonic_visualizer::Archive::open_file(p) {
+                Ok(a) => Some(Arc::new(a)),
+                Err(e) => {
+                    tracing::warn!("presets {}: {e}", p.display());
+                    None
+                }
+            })
+            .collect();
+        let collections = infrasonic_visualizer::Collections::new(&dirs, archives);
         let n = u32::try_from(collections.len()).unwrap_or(u32::MAX);
         self.visualizer.set_collections(collections);
         n

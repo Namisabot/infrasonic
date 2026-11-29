@@ -56,7 +56,7 @@ object Graph {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     /** Favourite and skipped presets of the visualizer and the user's preset lists. */
-    val presetLibrary by lazy { PresetLibraryStore(File(app.filesDir, "visualizer/library.json"), scope) }
+    val presetLibrary by lazy { PresetLibraryStore(core, scope) }
 
     @Volatile
     private var ready = false
@@ -66,6 +66,13 @@ object Graph {
         if (ready) return
         this.app = app
         initLogging(if (BuildConfig.DEBUG) "debug" else "info")
+        // The preset lists were the app's own file until the core kept them.
+        val oldLibrary = File(app.filesDir, "visualizer/library.json")
+        val library = File(app.filesDir, "core/presets.json")
+        if (oldLibrary.isFile && !library.exists()) {
+            library.parentFile?.mkdirs()
+            oldLibrary.renameTo(library)
+        }
         core = Infrasonic(app.filesDir.resolve("core").path, app.cacheDir.resolve("core").path)
         prefs = UiPrefs(app)
         player = PlayerController(core)

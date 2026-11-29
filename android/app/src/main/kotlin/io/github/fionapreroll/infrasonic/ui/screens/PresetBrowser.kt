@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -64,6 +64,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.fionapreroll.infrasonic.R
+import io.github.fionapreroll.infrasonic.core.PresetChange
+import io.github.fionapreroll.infrasonic.core.PresetLibrary
 import io.github.fionapreroll.infrasonic.data.Graph
 import io.github.fionapreroll.infrasonic.ui.Screen
 import io.github.fionapreroll.infrasonic.ui.components.Empty
@@ -75,10 +77,10 @@ import io.github.fionapreroll.infrasonic.visualizer.ALL
 import io.github.fionapreroll.infrasonic.visualizer.CATEGORY
 import io.github.fionapreroll.infrasonic.visualizer.FAVORITES
 import io.github.fionapreroll.infrasonic.visualizer.LIST
-import io.github.fionapreroll.infrasonic.visualizer.PresetLibrary
 import io.github.fionapreroll.infrasonic.visualizer.Presets
 import io.github.fionapreroll.infrasonic.visualizer.SKIPPED
-import io.github.fionapreroll.infrasonic.visualizer.topCategory
+import io.github.fionapreroll.infrasonic.visualizer.list
+import io.github.fionapreroll.infrasonic.visualizer.shuffled
 
 /**
  * The preset browser: a live preview at the top, below it the presets (search, filters, ★ and ⊘, a long press to
@@ -127,7 +129,7 @@ private fun PresetsTab(library: PresetLibrary, playing: String?) {
     var filter by rememberSaveable { mutableStateOf(ALL) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var adding by remember { mutableStateOf<List<String>?>(null) }
-    val shown = presetSearch(remember(library, ids, filter) { library.presets(filter, ids) }, query)
+    val shown = presetSearch(remember(library, ids, filter) { Graph.core.presetList(filter) }, query)
     fun select(id: String) {
         selected = if (id in selected) selected - id else selected + id
     }
@@ -157,13 +159,13 @@ private fun PresetsTab(library: PresetLibrary, playing: String?) {
                 leading = if (selected.isEmpty()) null else ({ Checkbox(id in selected, { select(id) }) }),
             ) {
                 Row {
-                    IconButton({ Graph.presetLibrary.update { it.favorite(id, !favorite) } }) {
+                    IconButton({ Graph.presetLibrary.change(PresetChange.Favorite(id, !favorite)) }) {
                         Icon(
                             if (favorite) Icons.Default.Star else Icons.Default.StarBorder,
                             stringResource(if (favorite) R.string.unstar else R.string.star),
                         )
                     }
-                    IconButton({ Graph.presetLibrary.update { it.skip(id, !skipped) } }) {
+                    IconButton({ Graph.presetLibrary.change(PresetChange.Skip(id, !skipped)) }) {
                         Icon(
                             Icons.Default.Block,
                             stringResource(if (skipped) R.string.visualizer_unskip else R.string.visualizer_skip),
@@ -185,7 +187,7 @@ private fun PresetsTab(library: PresetLibrary, playing: String?) {
 /** Alle · Favoriten · Übersprungen · Kategorie ▾ */
 @Composable
 private fun Filters(filter: String, ids: List<String>, onFilter: (String) -> Unit) {
-    val categories = remember(ids) { ids.mapNotNull(::topCategory).distinct() }
+    val categories = remember(ids) { Graph.core.presetCategories() }
     var open by remember { mutableStateOf(false) }
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         val fixed = listOf(ALL to R.string.visualizer_all, FAVORITES to R.string.visualizer_favorites, SKIPPED to R.string.visualizer_skipped_filter)
@@ -214,16 +216,16 @@ private fun Filters(filter: String, ids: List<String>, onFilter: (String) -> Uni
 /** What a long press selected: add it to a list, make it favourites, skip it. */
 @Composable
 private fun Selection(selected: Set<String>, onAdd: () -> Unit, onClear: () -> Unit) {
-    fun mark(change: (PresetLibrary, String) -> PresetLibrary) {
-        Graph.presetLibrary.update { l -> selected.fold(l, change) }
+    fun mark(change: (String) -> PresetChange) {
+        Graph.presetLibrary.change(selected.map(change))
         onClear()
     }
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClear) { Icon(Icons.Default.Close, stringResource(R.string.visualizer_clear_selection)) }
         Text(stringResource(R.string.visualizer_selected, selected.size), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         IconButton(onAdd) { Icon(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.visualizer_add_to_list)) }
-        IconButton({ mark { l, id -> l.favorite(id, true) } }) { Icon(Icons.Default.Star, stringResource(R.string.star)) }
-        IconButton({ mark { l, id -> l.skip(id, true) } }) { Icon(Icons.Default.Block, stringResource(R.string.visualizer_skip)) }
+        IconButton({ mark { PresetChange.Favorite(it, true) } }) { Icon(Icons.Default.Star, stringResource(R.string.star)) }
+        IconButton({ mark { PresetChange.Skip(it, true) } }) { Icon(Icons.Default.Block, stringResource(R.string.visualizer_skip)) }
     }
 }
 
@@ -232,6 +234,7 @@ private fun Selection(selected: Set<String>, onAdd: () -> Unit, onClear: () -> U
 private fun ListsTab(library: PresetLibrary, onEdit: (String) -> Unit) {
     val ids by Presets.ids.collectAsState()
     val scenesInAll by Graph.prefs.visualizerScenesInAll.flow.collectAsState()
+    val categories = remember(ids) { Graph.core.presetCategories() }
     var naming by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         item {
@@ -241,13 +244,14 @@ private fun ListsTab(library: PresetLibrary, onEdit: (String) -> Unit) {
                 leadingContent = { Icon(Icons.Default.Add, null) },
             )
         }
-        items(listKeys(library, ids), key = { it }) { key ->
+        items(listKeys(library, categories), key = { it }) { key ->
             val own = key.startsWith(LIST)
+            val count = remember(library, ids, scenesInAll) { Graph.core.playablePresets(key, scenesInAll).size }
             val order = stringResource(if (library.shuffled(key)) R.string.visualizer_shuffled else R.string.visualizer_in_order)
             ListItem(
-                modifier = Modifier.clickable { if (own) onEdit(key) else Graph.presetLibrary.update { it.play(key) } },
+                modifier = Modifier.clickable { if (own) onEdit(key) else Graph.presetLibrary.change(PresetChange.Play(key)) },
                 headlineContent = { Text(listLabel(key, library)) },
-                supportingContent = { Text("${presetCount(library.playable(key, ids, scenesInAll).size)} · $order") },
+                supportingContent = { Text("${presetCount(count)} · $order") },
                 leadingContent = if (library.playing == key) {
                     { Icon(Icons.Default.GraphicEq, stringResource(R.string.visualizer_on_screen), tint = MaterialTheme.colorScheme.primary) }
                 } else {
@@ -265,7 +269,7 @@ private fun ListsTab(library: PresetLibrary, onEdit: (String) -> Unit) {
         TextInputDialog(stringResource(R.string.visualizer_new_list), label = stringResource(R.string.name), onDismiss = { naming = false }) { name ->
             naming = false
             val id = System.currentTimeMillis().toString(36)
-            Graph.presetLibrary.update { it.newList(name, id) }
+            Graph.presetLibrary.change(PresetChange.NewList(id, name))
             onEdit(LIST + id)
         }
     }
@@ -277,10 +281,10 @@ private fun ListEditor(key: String, library: PresetLibrary, playing: String?, on
     val list = library.list(key) ?: return
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    val reorder = rememberReorder(list.presets.size) { from, to -> Graph.presetLibrary.update { it.move(key, from, to) } }
+    val reorder = rememberReorder(list.presets.size) { from, to -> Graph.presetLibrary.change(PresetChange.Move(key, from.toUInt(), to.toUInt())) }
     Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OrderButtons(library.shuffled(key), Modifier.weight(1f)) { on -> Graph.presetLibrary.update { it.shuffle(key, on) } }
-        IconButton({ Graph.presetLibrary.update { it.play(key) } }) {
+        OrderButtons(library.shuffled(key), Modifier.weight(1f)) { on -> Graph.presetLibrary.change(PresetChange.Shuffle(key, on)) }
+        IconButton({ Graph.presetLibrary.change(PresetChange.Play(key)) }) {
             Icon(
                 Icons.Default.PlayArrow,
                 stringResource(R.string.play),
@@ -303,11 +307,11 @@ private fun ListEditor(key: String, library: PresetLibrary, playing: String?, on
                     .semantics {
                         customActions = listOfNotNull(
                             CustomAccessibilityAction(moveUp) {
-                                Graph.presetLibrary.update { it.move(key, i, i - 1) }
+                                Graph.presetLibrary.change(PresetChange.Move(key, i.toUInt(), (i - 1).toUInt()))
                                 true
                             }.takeIf { i > 0 },
                             CustomAccessibilityAction(moveDown) {
-                                Graph.presetLibrary.update { it.move(key, i, i + 1) }
+                                Graph.presetLibrary.change(PresetChange.Move(key, i.toUInt(), (i + 1).toUInt()))
                                 true
                             }.takeIf { i < list.presets.size - 1 },
                         )
@@ -315,7 +319,7 @@ private fun ListEditor(key: String, library: PresetLibrary, playing: String?, on
                     .clickable { Graph.core.visualizerShow(id) },
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({ Graph.presetLibrary.update { it.remove(key, id) } }) { Icon(Icons.Default.Close, stringResource(R.string.remove)) }
+                    IconButton({ Graph.presetLibrary.change(PresetChange.Remove(key, id)) }) { Icon(Icons.Default.Close, stringResource(R.string.remove)) }
                     Icon(
                         Icons.Default.DragHandle,
                         stringResource(R.string.drag_to_move),
@@ -328,7 +332,7 @@ private fun ListEditor(key: String, library: PresetLibrary, playing: String?, on
     if (renaming) {
         TextInputDialog(stringResource(R.string.rename), list.name, stringResource(R.string.name), { renaming = false }) { name ->
             renaming = false
-            Graph.presetLibrary.update { it.rename(key, name) }
+            Graph.presetLibrary.change(PresetChange.Rename(key, name))
         }
     }
     if (deleting) {
@@ -338,7 +342,7 @@ private fun ListEditor(key: String, library: PresetLibrary, playing: String?, on
             confirmButton = {
                 TextButton({
                     deleting = false
-                    Graph.presetLibrary.update { it.delete(key) }
+                    Graph.presetLibrary.change(PresetChange.Delete(key))
                     onClose()
                 }) { Text(stringResource(R.string.delete)) }
             },

@@ -83,6 +83,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import io.github.fionapreroll.infrasonic.R
+import io.github.fionapreroll.infrasonic.core.CoverColours
+import io.github.fionapreroll.infrasonic.core.PresetChange
+import io.github.fionapreroll.infrasonic.core.PresetLibrary
+import io.github.fionapreroll.infrasonic.core.coverColours
+import io.github.fionapreroll.infrasonic.core.presetCategory
 import io.github.fionapreroll.infrasonic.core.visualizerSchemeColours
 import io.github.fionapreroll.infrasonic.data.Graph
 import io.github.fionapreroll.infrasonic.data.UiPrefs
@@ -92,19 +97,16 @@ import io.github.fionapreroll.infrasonic.ui.components.Empty
 import io.github.fionapreroll.infrasonic.visualizer.ALL
 import io.github.fionapreroll.infrasonic.visualizer.BUILTIN
 import io.github.fionapreroll.infrasonic.visualizer.CATEGORY
-import io.github.fionapreroll.infrasonic.visualizer.CoverColours
 import io.github.fionapreroll.infrasonic.visualizer.FAVORITES
 import io.github.fionapreroll.infrasonic.visualizer.LIST
 import io.github.fionapreroll.infrasonic.visualizer.OSCILLOSCOPE
-import io.github.fionapreroll.infrasonic.visualizer.PresetLibrary
 import io.github.fionapreroll.infrasonic.visualizer.Presets
 import io.github.fionapreroll.infrasonic.visualizer.SceneScheme
 import io.github.fionapreroll.infrasonic.visualizer.SongPresets
 import io.github.fionapreroll.infrasonic.visualizer.WATERFALL
-import io.github.fionapreroll.infrasonic.visualizer.coverColours
-import io.github.fionapreroll.infrasonic.visualizer.presetCategory
+import io.github.fionapreroll.infrasonic.visualizer.list
+import io.github.fionapreroll.infrasonic.visualizer.shuffled
 import io.github.fionapreroll.infrasonic.visualizer.toCore
-import io.github.fionapreroll.infrasonic.visualizer.topCategory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -131,13 +133,13 @@ class PresetActions(val snackbar: SnackbarHostState, private val scope: Coroutin
     }
 
     /** Make [id] a favourite, or no longer one. */
-    fun favorite(id: String) = Graph.presetLibrary.update { it.favorite(id, id !in it.favorites) }
+    fun favorite(id: String) = Graph.presetLibrary.change(PresetChange.Favorite(id, id !in Graph.presetLibrary.state.value.favorites))
 
     /** A double tap on the picture: the preset on screen becomes a favourite or no longer one, and a star says which. */
     fun favoriteShown() {
         val id = Graph.core.visualizerPreset() ?: return
         val on = id !in Graph.presetLibrary.state.value.favorites
-        Graph.presetLibrary.update { it.favorite(id, on) }
+        Graph.presetLibrary.change(PresetChange.Favorite(id, on))
         flash(if (on) Icons.Default.Star else Icons.Default.StarBorder)
     }
 
@@ -156,11 +158,11 @@ class PresetActions(val snackbar: SnackbarHostState, private val scope: Coroutin
 
     /** Skip [id]: the visualizer moves on at once, and the snackbar can take it back. */
     fun skip(id: String) {
-        Graph.presetLibrary.update { it.skip(id, true) }
+        Graph.presetLibrary.change(PresetChange.Skip(id, true))
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             if (snackbar.showSnackbar(skipped, undo, duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
-                Graph.presetLibrary.update { it.skip(id, false) }
+                Graph.presetLibrary.change(PresetChange.Skip(id, false))
                 Graph.core.visualizerShow(id)
             }
         }
@@ -225,9 +227,9 @@ fun listLabel(key: String, library: PresetLibrary): String = when {
     else -> library.list(key)?.name.orEmpty()
 }
 
-/** The keys of all lists: the automatic ones (all, favourites, built-in, one per category of [ids]) and the user's. */
-fun listKeys(library: PresetLibrary, ids: List<String>): List<String> =
-    listOf(ALL, FAVORITES, BUILTIN) + ids.mapNotNull(::topCategory).distinct().map { CATEGORY + it } + library.lists.map { LIST + it.id }
+/** The keys of all lists: the automatic ones (all, favourites, built-in, one per of the [categories]) and the user's. */
+fun listKeys(library: PresetLibrary, categories: List<String>): List<String> =
+    listOf(ALL, FAVORITES, BUILTIN) + categories.map { CATEGORY + it } + library.lists.map { LIST + it.id }
 
 /**
  * The preset sheet, opened from the preset's name in the visualizer bar: the preset with ★, ⊘, "+ List", hold and
@@ -242,8 +244,8 @@ fun PresetSheet(status: VisualizerStatus, actions: PresetActions, onDismiss: () 
     val ids by Presets.ids.collectAsState()
     val scenesInAll by Graph.prefs.visualizerScenesInAll.flow.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
-    val list = remember(library, ids, scenesInAll) { library.playable(library.playing, ids, scenesInAll) }
-    val found = presetSearch(remember(library, ids) { library.playable(ALL, ids, true) }, query)
+    val list = remember(library, ids, scenesInAll) { Graph.core.playablePresets(library.playing, scenesInAll) }
+    val found = presetSearch(remember(library, ids) { Graph.core.playablePresets(ALL, true) }, query)
     val shown = if (query.isBlank()) list else found
     var adding by remember { mutableStateOf<List<String>?>(null) }
     val id = status.preset
@@ -311,7 +313,7 @@ private fun SheetHead(id: String, library: PresetLibrary, held: Boolean, actions
                 FilterChip(
                     own,
                     {
-                        Graph.presetLibrary.update { it.forSong(song, id.takeUnless { own }) }
+                        Graph.presetLibrary.change(PresetChange.ForSong(song, id.takeUnless { own }))
                         SongPresets.playing(song, next = false)
                     },
                     { Text(stringResource(R.string.visualizer_for_song)) },
@@ -325,7 +327,7 @@ private fun SheetHead(id: String, library: PresetLibrary, held: Boolean, actions
 /** "Plays from": the lists as chips, and in order or shuffled for the one that plays. */
 @Composable
 private fun PlaysFrom(library: PresetLibrary, ids: List<String>) {
-    val keys = remember(library.lists, ids) { listKeys(library, ids) }
+    val keys = remember(library.lists, ids) { listKeys(library, Graph.core.presetCategories()) }
     Text(
         stringResource(R.string.visualizer_plays_from),
         Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
@@ -333,10 +335,10 @@ private fun PlaysFrom(library: PresetLibrary, ids: List<String>) {
     )
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(keys, key = { it }) { key ->
-            FilterChip(library.playing == key, { Graph.presetLibrary.update { it.play(key) } }, { Text(listLabel(key, library)) })
+            FilterChip(library.playing == key, { Graph.presetLibrary.change(PresetChange.Play(key)) }, { Text(listLabel(key, library)) })
         }
     }
-    OrderButtons(library.shuffled(library.playing)) { on -> Graph.presetLibrary.update { it.shuffle(it.playing, on) } }
+    OrderButtons(library.shuffled(library.playing)) { on -> Graph.presetLibrary.change(PresetChange.Shuffle(library.playing, on)) }
 }
 
 /** "In order" or "Shuffled". */
@@ -485,7 +487,7 @@ fun AddToListDialog(presets: List<String>, onDismiss: () -> Unit) {
                 library.lists.forEach { l ->
                     ListItem(
                         modifier = Modifier.clickable {
-                            Graph.presetLibrary.update { it.add(LIST + l.id, presets) }
+                            Graph.presetLibrary.change(PresetChange.Add(LIST + l.id, presets))
                             onDismiss()
                         },
                         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
@@ -500,7 +502,7 @@ fun AddToListDialog(presets: List<String>, onDismiss: () -> Unit) {
             TextButton(
                 {
                     val id = System.currentTimeMillis().toString(36) + library.lists.size
-                    Graph.presetLibrary.update { it.newList(name, id)?.add(LIST + id, presets) }
+                    Graph.presetLibrary.change(PresetChange.NewList(id, name), PresetChange.Add(LIST + id, presets))
                     onDismiss()
                 },
                 enabled = name.isNotBlank(),
@@ -520,7 +522,7 @@ fun rememberCoverColours(wanted: Boolean): CoverColours? {
     val cover by produceState<CoverColours?>(null, wanted, coverId) {
         value = coverId?.takeIf { wanted }?.let { Graph.covers.bitmap(it, 96) }?.let { b ->
             withContext(Dispatchers.Default) {
-                coverColours(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) })
+                coverColours(IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }.toList())
             }
         }
     }
