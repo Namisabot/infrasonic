@@ -9,6 +9,7 @@ pub mod player;
 mod vis;
 mod widgets;
 
+use infrasonic_core::scrobble::{ScrobbleAction, ScrobbleTracker};
 use infrasonic_engine::{Command, PlayState, ReplayGainConfig, ReplayGainMode, Snapshot};
 use infrasonic_subsonic::{Client, ServerInfo, StarTarget};
 use leptos::prelude::*;
@@ -644,10 +645,12 @@ fn set_title(song: Option<&str>) {
     }
 }
 
-/// "Now playing" when a song starts; a scrobble after half of it or four minutes.
+/// "Now playing" when a song starts to play, and a scrobble once it was listened to long enough,
+/// by the rules of the other players (`infrasonic_core::scrobble`).
 fn scrobbling(app: App) {
-    let submitted = StoredValue::new(None::<u64>);
-    let announced = StoredValue::new(None::<u64>);
+    let tracker = StoredValue::new(ScrobbleTracker::new());
+    // The entry the tracker follows.
+    let following = StoredValue::new(None::<u64>);
     Effect::new(move |_| {
         let snap = app.player.snapshot.get();
         if !app.settings.with_untracked(|s| s.scrobble) {
@@ -662,21 +665,33 @@ fn scrobbling(app: App) {
         let Some(c) = app.client() else {
             return;
         };
-        if snap.state == PlayState::Playing && announced.get_value() != Some(cur.uid) {
-            announced.set_value(Some(cur.uid));
-            let (c, id) = (c.clone(), cur.track.id.clone());
-            wasm_bindgen_futures::spawn_local(async move {
-                let _ = c.scrobble(&id, false, None).await;
-            });
-        }
-        let d = snap.duration.or(cur.track.duration).unwrap_or(0.0);
-        let needed = (d / 2.0).min(240.0);
-        if d > 30.0 && snap.position >= needed && submitted.get_value() != Some(cur.uid) {
-            submitted.set_value(Some(cur.uid));
-            let id = cur.track.id.clone();
+        let mut actions = Vec::new();
+        if snap.state == PlayState::Playing && following.get_value() != Some(cur.uid) {
+            following.set_value(Some(cur.uid));
+            let duration = snap.duration.or(cur.track.duration);
             let now = js_sys::Date::now() as u64;
+            actions.extend(
+                tracker
+                    .try_update_value(|t| t.track_changed(Some(&cur.track.id), duration, now))
+                    .flatten(),
+            );
+        }
+        if following.get_value() == Some(cur.uid) {
+            actions.extend(
+                tracker
+                    .try_update_value(|t| t.position(snap.position))
+                    .flatten(),
+            );
+        }
+        for action in actions {
+            let c = c.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let _ = c.scrobble(&id, true, Some(now)).await;
+                let _ = match action {
+                    ScrobbleAction::NowPlaying { id } => c.scrobble(&id, false, None).await,
+                    ScrobbleAction::Submit { id, time_ms } => {
+                        c.scrobble(&id, true, Some(time_ms)).await
+                    }
+                };
             });
         }
     });

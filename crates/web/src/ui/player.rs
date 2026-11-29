@@ -106,42 +106,6 @@ struct ElementBackend {
     _listeners: Vec<Closure<dyn FnMut()>>,
 }
 
-/// A Subsonic song as an engine track; `format` is the transcoding target, if any.
-pub fn track_from_child(c: &Child, format: Option<&str>) -> Track {
-    let rg = c.replay_gain.as_ref().and_then(|r| {
-        let rg = infrasonic_engine::ReplayGain {
-            track_gain: r.track_gain.or(r.fallback_gain),
-            track_peak: r.track_peak.filter(|p| *p > 0.0),
-            album_gain: r.album_gain.or(r.fallback_gain),
-            album_peak: r.album_peak.filter(|p| *p > 0.0),
-        };
-        (!rg.is_empty()).then_some(rg)
-    });
-    Track {
-        id: c.id.clone(),
-        title: c.title.clone(),
-        artist: c.artist_name().to_string(),
-        album: c.album.clone().unwrap_or_default(),
-        duration: c.duration.map(f64::from),
-        suffix: format
-            .map(str::to_string)
-            .or_else(|| c.transcoded_suffix.clone())
-            .or_else(|| c.suffix.clone()),
-        content_type: c.content_type.clone(),
-        cover_art: c.cover_art.clone(),
-        track_number: c.track,
-        disc_number: c.disc_number,
-        year: c.year,
-        genre: c.genre.clone(),
-        bit_rate: c.bit_rate,
-        album_id: c.album_id.clone(),
-        artist_id: c.artist_id.clone(),
-        starred: c.is_starred(),
-        rating: c.user_rating.filter(|r| *r > 0),
-        replay_gain: rg,
-    }
-}
-
 impl Player {
     pub fn new(preferred: BackendKind, settings: PlaybackSettings) -> Self {
         Self {
@@ -243,7 +207,14 @@ impl Player {
         let format = self.settings.get_untracked().format;
         let tracks: Vec<Track> = songs
             .iter()
-            .map(|c| track_from_child(c, format.as_deref()))
+            .map(|c| {
+                let mut t = infrasonic_core::track_from_child(c);
+                // The transcoding target, if the settings ask for one, is what the server sends.
+                if format.is_some() {
+                    t.suffix.clone_from(&format);
+                }
+                t
+            })
             .collect();
         let urls = tracks
             .iter()

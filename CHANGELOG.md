@@ -169,6 +169,9 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
 
 ### Fixed
 
+- Web player: scrobbling follows the rules of the other players: skipping ahead in a song no
+  longer counts as listening to it, a song of unknown length counts after four minutes, and the
+  play is sent with the time the song started.
 - Web player: a song whose server has empty synchronised lyrics besides other lyrics shows those
   instead of none.
 - Web player: a preset collection that holds one file twice in place of a missing one is no
