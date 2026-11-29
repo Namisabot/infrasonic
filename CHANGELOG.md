@@ -173,6 +173,8 @@ Unreleased. How versions are made is in "Changelog and versions" in the README.
   longer bring the player down.
 - All players: the song cache no longer mixes up two songs whose long ids begin alike, and a song
   downloaded in two qualities at once no longer ends up damaged in the cache.
+- Android: after switching to another server, the position in a long song of the old one stays
+  with that server instead of going to the new one.
 - Android: tapping the open tab again goes back to its first page, and there to the top of its
   list; the tab stays marked on the pages opened from it. Right after the first setup, Back no
   longer goes through every tab opened before.

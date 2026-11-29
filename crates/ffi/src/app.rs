@@ -122,6 +122,9 @@ impl Output {
 struct Active {
     profile: ServerProfile,
     session: Arc<Session>,
+    /// Where long songs of this server were left. Its own, so that a session on its way out
+    /// still notes its last position for its server.
+    resume: Arc<Mutex<ResumeStore>>,
 }
 
 type Listener = Arc<RwLock<Option<Arc<dyn PlayerListener>>>>;
@@ -140,8 +143,6 @@ pub struct Infrasonic {
     equalizer: Mutex<Option<EqualizerSettings>>,
     /// Playback speed; not saved, the app sets it.
     speed: Mutex<f32>,
-    /// Resume points of the current server.
-    resume: Arc<Mutex<Option<ResumeStore>>>,
     /// What every session's output plays, for the visualizer and the spectrum.
     scope: Arc<Scope>,
     visualizer: Arc<Visualizer>,
@@ -276,7 +277,6 @@ impl Infrasonic {
             settings: Mutex::new(settings),
             equalizer: Mutex::new(None),
             speed: Mutex::new(1.0),
-            resume: Arc::new(Mutex::new(None)),
             visualizer: {
                 let v = Arc::new(Visualizer::new(Arc::clone(&scope)));
                 crate::android::set_visualizer(&v);
@@ -367,20 +367,21 @@ impl Infrasonic {
         if settings.crossfade_secs > 0.0 {
             session.send(Command::SetCrossfade(settings.crossfade_secs));
         }
-        let store = ResumeStore::load(
+        let resume = ResumeStore::load(
             self.data_dir
                 .join("resume")
                 .join(format!("{}.json", profile.key())),
         );
         session.send(Command::SetResume {
             min_duration: settings.resume_min_duration(),
-            points: store.points(),
+            points: resume.points(),
         });
-        *self.resume.lock() = Some(store);
-        forward_events(events, self.listener.clone(), self.resume.clone());
+        let resume = Arc::new(Mutex::new(resume));
+        forward_events(events, self.listener.clone(), resume.clone());
         let old = self.active.write().replace(Active {
             profile,
             session: Arc::new(session),
+            resume,
         });
         drop(old);
         status
@@ -392,30 +393,28 @@ impl Infrasonic {
 fn forward_events(
     mut events: mpsc::UnboundedReceiver<SessionEvent>,
     listener: Listener,
-    resume: Arc<Mutex<Option<ResumeStore>>>,
+    resume: Arc<Mutex<ResumeStore>>,
 ) {
-    let _ =
-        std::thread::Builder::new()
-            .name("infrasonic-listener".into())
-            .spawn(move || {
-                while let Some(ev) = events.blocking_recv() {
-                    if let SessionEvent::Engine(infrasonic_engine::Event::ResumePoint {
-                        id,
-                        position,
-                    }) = &ev
-                        && let Some(store) = resume.lock().as_mut()
-                    {
-                        store.set(id, *position);
-                    }
-                    let Some(ev) = PlayerEvent::from_session(ev) else {
-                        continue;
-                    };
-                    let l = listener.read().clone();
-                    if let Some(l) = l {
-                        l.on_event(ev);
-                    }
+    let _ = std::thread::Builder::new()
+        .name("infrasonic-listener".into())
+        .spawn(move || {
+            while let Some(ev) = events.blocking_recv() {
+                if let SessionEvent::Engine(infrasonic_engine::Event::ResumePoint {
+                    id,
+                    position,
+                }) = &ev
+                {
+                    resume.lock().set(id, *position);
                 }
-            });
+                let Some(ev) = PlayerEvent::from_session(ev) else {
+                    continue;
+                };
+                let l = listener.read().clone();
+                if let Some(l) = l {
+                    l.on_event(ev);
+                }
+            }
+        });
 }
 
 #[uniffi::export]
@@ -478,10 +477,10 @@ impl Infrasonic {
         }
         if old.resume_after_minutes != settings.resume_after_minutes {
             let points = self
-                .resume
-                .lock()
+                .active
+                .read()
                 .as_ref()
-                .map(ResumeStore::points)
+                .map(|a| a.resume.lock().points())
                 .unwrap_or_default();
             session.send(Command::SetResume {
                 min_duration: settings.resume_min_duration(),
@@ -538,7 +537,7 @@ impl Infrasonic {
 
     /// Where a long song was left, if it starts there again (seconds).
     pub fn resume_position(&self, id: String) -> Option<f64> {
-        self.resume.lock().as_ref().and_then(|s| s.get(&id))
+        self.active.read().as_ref()?.resume.lock().get(&id)
     }
 
     /// The saved servers.
